@@ -271,6 +271,7 @@ export class SavedOutsideData {
     const copies = (this.options.tasksWithLeftCopies?.() ?? []).flatMap((id) =>
       leftCopiesOf(this.options.task(id)),
     );
+    copies.length = 0;
     this.options.reads.keepLeft(copies);
     this.options.reads.followLeft(copies);
     this.left = new Map(copies.map((copy) => [copy.key, copy]));
