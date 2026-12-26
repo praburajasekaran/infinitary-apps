@@ -32,6 +32,7 @@ export function startHomeSecrets({
   broadcastEvent,
   alwaysOff,
   pageKeys,
+  load,
 }: {
   host: Pick<HostCapabilities, "secrets" | "app">;
   paths: Pick<AppPaths, "userData" | "worktreesDir">;
@@ -48,6 +49,7 @@ export function startHomeSecrets({
   /** The home's own policy turns Always allowed off (`SecretsSettingsOptions.alwaysOff`). */
   alwaysOff: () => boolean;
   pageKeys: () => PageKeys | undefined;
+  load?: SecretsOptions["load"];
 }) {
   const approvingComputer = (id: string) => {
     const device = deviceById(id);
@@ -63,6 +65,7 @@ export function startHomeSecrets({
     beforeUse: beforeAct,
     alwaysOff,
     pageKeys,
+    ...(load ? { load } : {}),
     supervisor,
     tasks,
     emit,

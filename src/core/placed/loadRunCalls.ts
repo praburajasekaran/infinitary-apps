@@ -161,6 +161,8 @@ export type LoadRunHost = {
     caller?: { pid: number; started: string };
     until: number;
   })[];
+  /** Cancels a task's waiting in-memory host reservation, if any; undefined if not found. */
+  cancelHost?: (taskId: string, hold: string) => LoadCancel | undefined;
 };
 
 export class LoadRunCalls {
@@ -178,11 +180,14 @@ export class LoadRunCalls {
     this.host.check();
     const find = () => this.host.held().find((held) => held.id === hold && held.taskId === taskId);
     const held = find();
-    // i18n-exempt: a refusal the crewmate's command reads, served to a model in English
-    if (!held)
+    if (!held) {
+      const hostCancelled = this.host.cancelHost?.(taskId, hold);
+      if (hostCancelled) return hostCancelled;
+      // i18n-exempt: a refusal the crewmate's command reads, served to a model in English
       throw new Error(
         `This task has no run ${hold} in this computer's line; nothing was stopped. Run infinitary-load-axi to list this task's runs.`,
       );
+    }
     const rows = await this.host.processes();
     this.host.check();
     if (rows === null)

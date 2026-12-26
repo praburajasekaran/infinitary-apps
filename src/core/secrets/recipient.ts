@@ -27,6 +27,7 @@ import {
   sep,
   win32,
 } from "node:path";
+import type { LoadDemand } from "@shared/load";
 import type { SecretUseFailure } from "@shared/secretUseFailure";
 import { hostPlatform } from "../platform";
 import { windowsGit } from "../windowsGit";
@@ -191,6 +192,8 @@ export type RecipientFacts = {
   /** Recipient variable to secret reference. */
   env: Record<string, string>;
   delivery: "environment";
+  /** Declared host resource demand for LoadLine admission, omitted when absent. */
+  demand?: LoadDemand;
 };
 
 /**
@@ -259,6 +262,15 @@ export type LaunchResult =
   | "changed"
   | "undeliverable";
 
+export type RecipientLaunchOptions = {
+  /** Start the recipient in its own POSIX process group (`detached: true` on non-Windows). */
+  ownGroup?: boolean;
+  /** Called with the spawned child PID once the OS has created the process. */
+  onSpawn?: (pid: number) => void;
+  /** Called when the spawned child exits. */
+  onExit?: () => void;
+};
+
 export type PreparedRecipient = {
   facts: RecipientFacts;
   /**
@@ -293,6 +305,7 @@ export type PreparedRecipient = {
     base: NodeJS.ProcessEnv,
     authorized: () => boolean,
     launched?: () => void,
+    options?: RecipientLaunchOptions,
   ): Promise<LaunchResult>;
   /** Remove copies and private output. Removal is not secure erasure. */
   dispose(): Promise<void>;
@@ -333,6 +346,7 @@ export async function prepareRecipient(
     env: Record<string, string>;
     place?: WorkingCopy;
     commands?: readonly string[];
+    demand?: LoadDemand;
   },
   runDir: string,
   searchPath: string,
@@ -465,6 +479,9 @@ export async function prepareRecipient(
     cwd,
     env: { ...input.env },
     delivery: "environment",
+    ...(input.demand
+      ? { demand: { cpu: input.demand.cpu, memoryBytes: input.demand.memoryBytes } }
+      : {}),
   };
   const interpreterPath = runs.get("interpreter")?.path;
   const command = interpreterPath
@@ -522,7 +539,7 @@ export async function prepareRecipient(
     ...keys,
     checkedAgain,
     check,
-    launch: async (values, base, authorized, launched) => {
+    launch: async (values, base, authorized, launched, options) => {
       const env = recipientBase(base, platform, gitRoot);
       for (const [name, value] of Object.entries(values)) {
         if (value.includes(0)) return "undeliverable";
@@ -570,6 +587,7 @@ export async function prepareRecipient(
                 cwd,
                 env,
                 stdio: ["ignore", stdout.fd, stderr.fd],
+                detached: options?.ownGroup === true && platform !== "win32",
                 // The installed app has no console: a console program opens none.
                 windowsHide: true,
               });
@@ -583,11 +601,14 @@ export async function prepareRecipient(
             child.once("error", (error) => (started ? fail(error) : settle({ notStarted: error })));
             child.once("spawn", () => {
               started = true;
+              if (!windows && child.pid !== undefined) options?.onSpawn?.(child.pid);
               launched?.();
             });
-            child.once("exit", (code, signal) =>
-              settle(code !== null ? { exitCode: code } : { signal: signal ?? "unknown" }),
-            );
+            child.once("exit", (code, signal) => {
+              options?.onExit?.();
+              settle(code !== null ? { exitCode: code } : { signal: signal ?? "unknown" });
+            });
+            if (windows && child.pid !== undefined) options?.onSpawn?.(child.pid);
           });
           if ("notStarted" in ended) return { notStarted: startCode(ended.notStarted) };
           // Read before the folder goes: the output's ends and the files beside the copies.
@@ -738,6 +759,7 @@ export function placedOperation(
     cwd: inside(facts.cwd),
     env: facts.env,
     delivery: facts.delivery,
+    ...(facts.demand ? { demand: facts.demand } : {}),
   };
   return placed ? sha256(canonical({ project: place.project, facts: placedFacts })) : undefined;
 }

@@ -387,10 +387,12 @@ async function refusalAnswer(
   message: AxiCallMessage,
   cwd: string,
 ): Promise<SecretsAnswer> {
-  const { argv, env } = message.input as Injection;
+  const { argv, env, demand } = message.input as Injection;
   // A check that cannot answer leaves the receipt as it is, without words,
   // rather than the bare unavailable a thrown error would answer.
-  const check = await secrets.check({ argv, env, ...(cwd ? { cwd } : {}) }).catch(() => undefined);
+  const check = await secrets
+    .check({ argv, env, ...(cwd ? { cwd } : {}), ...(demand ? { demand } : {}) })
+    .catch(() => undefined);
   return check && "decision" in check && check.decision === "ask"
     ? { receipt, help: SECRETS_CHECK_WORDS.refused }
     : receiptAnswer(receipt);
@@ -1295,8 +1297,13 @@ export class AxiChannel {
           // A request that failed a check raised no card. The same run's check,
           // from the same folder, names which one, so the asker is not sent to
           // guess at check's arguments (#791).
-          const { argv, env } = message.input as Injection;
-          const check = await secrets.check({ argv, env, ...(cwd ? { cwd } : {}) });
+          const { argv, env, demand } = message.input as Injection;
+          const check = await secrets.check({
+            argv,
+            env,
+            ...(cwd ? { cwd } : {}),
+            ...(demand ? { demand } : {}),
+          });
           return "problem" in check
             ? { receipt, check, help: refusedWords(check.problem) }
             : { receipt, help: SECRETS_CHECK_WORDS.passesNow };

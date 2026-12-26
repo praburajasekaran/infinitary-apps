@@ -148,11 +148,19 @@ export function answersForRows(context: {
     // until it starts: a later row's proof must not wait out an earlier
     // run past its window, and Always allow's decision, saved below, ends
     // any use still waiting when it meets it.
+    const admitted = new Set(
+      ticked.filter(({ request }) => owner.requests.admits(request)).map(({ request }) => request),
+    );
     const began = new Set<string>();
     for (const [i, { request }] of ticked.entries())
-      await owner.requests.approve(request, proofs.uses[i], "launched", () => {
-        began.add(request);
-      });
+      await owner.requests.approve(
+        request,
+        proofs.uses[i],
+        admitted.has(request) ? "started" : "launched",
+        () => {
+          began.add(request);
+        },
+      );
     for (const request of picked.unticked)
       if (owner.requests.status(request)?.state === "waiting") await owner.requests.deny(request);
     // A ticked row still waiting saves nothing, since the decision would end
@@ -161,8 +169,11 @@ export function answersForRows(context: {
     // program failed: the yes was for those runs.
     const ran = (request: string) =>
       began.has(request) && owner.requests.status(request)?.state !== "invalidated";
-    if (proposal && proofs.authority && ticked.every(({ request }) => ran(request)))
-      tell(await saveDecision(owner.protected, proposal.authority, proofs.authority));
+    if (proposal && proofs.authority && ticked.every(({ request }) => ran(request))) {
+      const saved = await saveDecision(owner.protected, proposal.authority, proofs.authority);
+      for (const request of admitted) owner.protected.noteSavedAllow(request);
+      tell(saved);
+    }
     await stillWaiting();
   };
   // Only an allow this computer confirms shows a prompt here.

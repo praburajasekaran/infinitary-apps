@@ -501,6 +501,7 @@ describe("the Secrets command's disposable operation proof", () => {
     const script = join(project, "stills.sh");
     writeFileSync(
       script,
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion
       'out="${1:-$(dirname "$0")}"\nfor n in 1 2 3; do echo "$IMAGE_KEY" > "$out/still-$n.png"; done\n',
     );
     const output = realpathSync(scratchDir("infinitary-axi-files-kept-"));
@@ -760,5 +761,202 @@ describe("the Secrets command's disposable operation proof", () => {
     }
     // A use never even read the catalog: nothing past the list is reachable from there.
     expect(lists).toBe(2);
+  });
+
+  it("validates paired --processors and --memory-mib flags strictly, preserves programAfterDash, and forwards demand to follow-up check", async () => {
+    const channel = await openChannel();
+    const checks: unknown[] = [];
+    const injects: unknown[] = [];
+    const grant = channel.grant("demand-cli", {
+      secrets: {
+        list: async () => [],
+        receipts: () => [],
+        status: () => undefined,
+        cancel: async () => undefined,
+        check: async (input) => {
+          checks.push(input);
+          return input.demand
+            ? {
+                decision: "ask",
+                program: "/bin/echo",
+                files: [],
+                folder: input.cwd ?? "/",
+                demand: input.demand,
+                load: { admit: false, status: "exceeds-computer", maxMemoryBytes: 1024 ** 3 },
+              }
+            : { decision: "ask", program: "/bin/echo", files: [], folder: input.cwd ?? "/" };
+        },
+        inject: async (input) => {
+          injects.push(input);
+          return { request: "req-1", state: "unavailable" };
+        },
+      },
+    });
+    const run = (args: string[]) => shell(grant, args, {}, SECRETS_COMMAND);
+
+    // Partial flags fail closed with VALIDATION_ERROR (exit 2).
+    for (const bad of [
+      ["check", "--env", '{"K":"s1"}', "--processors", "2", "--", "/bin/echo", "hi"],
+      ["check", "--env", '{"K":"s1"}', "--memory-mib", "512", "--", "/bin/echo", "hi"],
+      [
+        "inject",
+        "--env",
+        '{"K":"s1"}',
+        "--reason",
+        "Run",
+        "--id",
+        "i1",
+        "--processors",
+        "2",
+        "--",
+        "/bin/echo",
+      ],
+      [
+        "inject",
+        "--env",
+        '{"K":"s1"}',
+        "--reason",
+        "Run",
+        "--id",
+        "i1",
+        "--memory-mib",
+        "512",
+        "--",
+        "/bin/echo",
+      ],
+      [
+        "check",
+        "--env",
+        '{"K":"s1"}',
+        "--processors",
+        "0",
+        "--memory-mib",
+        "512",
+        "--",
+        "/bin/echo",
+      ],
+      [
+        "check",
+        "--env",
+        '{"K":"s1"}',
+        "--processors",
+        "-2",
+        "--memory-mib",
+        "512",
+        "--",
+        "/bin/echo",
+      ],
+      [
+        "check",
+        "--env",
+        '{"K":"s1"}',
+        "--processors",
+        "NaN",
+        "--memory-mib",
+        "512",
+        "--",
+        "/bin/echo",
+      ],
+      [
+        "check",
+        "--env",
+        '{"K":"s1"}',
+        "--processors",
+        "Infinity",
+        "--memory-mib",
+        "512",
+        "--",
+        "/bin/echo",
+      ],
+      [
+        "check",
+        "--env",
+        '{"K":"s1"}',
+        "--processors",
+        " ",
+        "--memory-mib",
+        "512",
+        "--",
+        "/bin/echo",
+      ],
+      [
+        "check",
+        "--env",
+        '{"K":"s1"}',
+        "--processors",
+        "1",
+        "--memory-mib",
+        "0.0000001",
+        "--",
+        "/bin/echo",
+      ],
+    ]) {
+      const result = await run(bad);
+      expect(result.exitCode).toBe(2);
+      expect(result.stdout).toContain("VALIDATION_ERROR");
+    }
+    expect(checks).toHaveLength(0);
+    expect(injects).toHaveLength(0);
+
+    // Unflagged check omits demand completely.
+    const plain = await run(["check", "--env", '{"K":"s1"}', "--", "/bin/echo", "--processors"]);
+    expect(plain.exitCode).toBe(0);
+    expect(checks[0]).toEqual({
+      env: { K: "s1" },
+      argv: ["/bin/echo", "--processors"],
+      cwd: process.cwd(),
+    });
+    expect("demand" in (checks[0] as Record<string, unknown>)).toBe(false);
+
+    // Valid fractional MiB (0.5 MiB = 524288 bytes) and programAfterDash preserved.
+    const checked = await run([
+      "check",
+      "--env",
+      '{"K":"s1"}',
+      "--processors",
+      "1.5",
+      "--memory-mib",
+      "0.5",
+      "--",
+      "/bin/echo",
+      "--memory-mib",
+      "not-a-flag",
+    ]);
+    expect(checked.exitCode).toBe(0);
+    expect(checks[1]).toEqual({
+      env: { K: "s1" },
+      argv: ["/bin/echo", "--memory-mib", "not-a-flag"],
+      cwd: process.cwd(),
+      demand: { cpu: 1.5, memoryBytes: 524_288 },
+    });
+
+    // Failed inject follow-up check in channel.ts forwards demand.
+    const injected = await run([
+      "inject",
+      "--env",
+      '{"K":"s1"}',
+      "--reason",
+      "Heavy run",
+      "--id",
+      "heavy-1",
+      "--processors",
+      "2",
+      "--memory-mib",
+      "256",
+      "--",
+      "/bin/echo",
+      "go",
+    ]);
+    expect(injected.exitCode).toBe(0);
+    expect(injects[0]).toMatchObject({
+      id: "heavy-1",
+      demand: { cpu: 2, memoryBytes: 256 * 1024 ** 2 },
+    });
+    expect(checks[2]).toEqual({
+      env: { K: "s1" },
+      argv: ["/bin/echo", "go"],
+      cwd: process.cwd(),
+      demand: { cpu: 2, memoryBytes: 256 * 1024 ** 2 },
+    });
   });
 });

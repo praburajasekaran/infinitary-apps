@@ -5,6 +5,7 @@ import type { ProtectedPlaces } from "../files/fileReach";
 import type { TaskFiles } from "../files/taskFiles";
 import type { TaskIntegrations } from "../integrations";
 import type { MediaProbe, TypefaceProbe } from "../pi/cardImages";
+import type { LoadLine } from "../placed/loadLine";
 import type { ShellGroups } from "../placed/shellGroups";
 import type { PageKeys } from "../secrets/bringSource";
 import type { SecretsCatalog, SecretsCommand } from "../secrets/requests";
@@ -23,6 +24,11 @@ import type { WorkingCopies } from "./workingCopies";
 export type SessionHostOptions = {
   source?: SelfSourceReader;
   tasks: PlacedTasks;
+  /**
+   * This computer's heavy-run line, admitting demand-bearing Secrets runs
+   * after approval (`secret-load-admission.md`).
+   */
+  load?: Pick<LoadLine, "checkDemand" | "reserveHost">;
   /**
    * This app's own folder for the private copies a Secrets use binds here
    * (docs/secrets.md, "On a computer that runs work"). Absent, a task here

@@ -90,6 +90,17 @@ describe("the contract's changes by name", () => {
     expect(homeFrameSchema.safeParse(welcomeOf({ laterChanges: many })).success).toBe(true);
   });
 
+  it("advertises secret-load-admission as a minor change in laterChanges without moving PROTOCOL_VERSION", () => {
+    const change = contractChange("secret-load-admission");
+    expect(CONTRACT_CHANGES.names).toContain(change);
+    const lists = changeLists(CONTRACT_CHANGES.names);
+    expect(lists.laterChanges).toContain(change);
+    const welcome = homeFrameSchema.parse(welcomeOf(lists));
+    expect(welcome.t === "welcome" && listsChange(listedChanges(welcome).changes, change)).toBe(
+      true,
+    );
+  });
+
   // INF-1109's conflict-required update: these additions reached main before the
   // Secrets major, so they belong to that major, not optional advertised features.
   it("absorbs the intervening main capabilities into the Secrets major", () => {

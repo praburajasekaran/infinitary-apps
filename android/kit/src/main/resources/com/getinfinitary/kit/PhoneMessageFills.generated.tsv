@@ -5906,6 +5906,7 @@ secretsApprovalRead	uses	uses
 secretsApprovalReason		
 secretsApprovalReasonCrewmate		
 secretsApprovalRequest		
+secretsApprovalResources		
 secretsApprovalRuns		
 secretsApprovalSecret		
 secretsApprovalSecrets		

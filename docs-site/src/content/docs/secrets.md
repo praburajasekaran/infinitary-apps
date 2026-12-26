@@ -92,6 +92,7 @@ The card says exactly what would receive it:
 
 - **Secret**: each secret, and the name the program gets it under.
 - **Runs**: the exact command.
+- **Resources**: the processors and memory the run declared, when a heavy run asks for them.
 - **Crewmate's reason**: the crewmate's reason, in its own words.
 
 **Everything that was checked** lists what Infinitary checked about the program, and what it could not check.
@@ -116,6 +117,7 @@ When the crewmate's reason names a test, such as trying a voice call, allowing a
 Allowing never approves anything else, such as deploying or sending something.
 The crewmate hears when its program starts, so it carries on, and whether the run finished, never what it printed.
 A request waits for you as long as its task is open, so you can answer it hours later.
+If a heavy run declared its processors and memory, it waits its turn in that computer's heavy-run line after you allow it, before receiving any secret.
 If anything it would use changed meanwhile, such as the program or the secret, Infinitary runs nothing and the crewmate asks again.
 A crewmate that asks again for the same program and the same secrets updates its waiting run instead of adding one.
 If Infinitary closes while a request waits or its program runs, the crewmate hears how it ended when Infinitary opens again.

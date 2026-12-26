@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { LoadLine } from "../placed/loadLine";
 import { secretAllowsWhere } from "./approvalCard";
 import type { Authority, Evaluation, ProtectedAuthority } from "./authority";
 import {
@@ -43,6 +44,7 @@ export class UseChecks {
         workingCopy?: (task: string) => WorkingCopy | undefined;
         placedCopy?: (task: string, computer: string) => WorkingCopy | undefined;
         commandFolders?: () => readonly string[];
+        load?: Pick<LoadLine, "checkDemand">;
       };
       /** Whether the owner is recovering or retired: `check` and `checkElsewhere` answer unavailable then. */
       stopped: () => boolean;
@@ -82,6 +84,7 @@ export class UseChecks {
     if (!input.cwd) return { problem: "folder" };
     if (!validInjection({ ...input, id: "check", reason: "Check before asking" }))
       return { problem: "variable" };
+    if (input.demand && !this.host.options.load) return { problem: "unavailable" };
     const entries = await this.host.crewEntries(ready, input.env);
     if (!entries) return { problem: "secret" };
     const runDir = join(this.host.options.dir, "runs", `check-${randomUUID()}`);
@@ -94,6 +97,7 @@ export class UseChecks {
           env: input.env,
           ...(place ? { place } : {}),
           commands: this.host.options.commandFolders?.() ?? [],
+          ...(input.demand ? { demand: input.demand } : {}),
         },
         runDir,
         this.host.options.environment().PATH ?? "",
@@ -101,6 +105,10 @@ export class UseChecks {
       if (!recipient) return { problem: "unavailable" };
       if ("refused" in recipient) return { problem: recipient.refused };
       const { facts } = recipient;
+      const load =
+        input.demand && this.host.options.load
+          ? this.host.options.load.checkDemand(asker?.task ?? "app", input.demand)
+          : undefined;
       const refs = entries.map((entry) => entry.ref);
       const evaluated = this.host.evaluate(ready, refs, recipient.operations);
       const saved = evaluated.effect;
@@ -134,6 +142,8 @@ export class UseChecks {
         ...(decision === "ask" && evaluated.matched.length === 0 && asker && leavesCopies
           ? { firstInPlace: true as const }
           : {}),
+        ...(input.demand ? { demand: input.demand } : {}),
+        ...(load ? { load } : {}),
       };
     } finally {
       await rm(runDir, { recursive: true, force: true });
@@ -155,6 +165,8 @@ export class UseChecks {
     checkedAgain: readonly string[] = [],
   ): Promise<ElsewhereCheck> {
     if (this.host.stopped()) return { problem: "unavailable" };
+    if (facts.demand !== undefined && computer.loadAdmission !== true)
+      return { problem: "unavailable" };
     const ready = this.ready;
     if (!ready || !(await this.host.current())) return { problem: "unavailable" };
     const input = elsewhereInjection({

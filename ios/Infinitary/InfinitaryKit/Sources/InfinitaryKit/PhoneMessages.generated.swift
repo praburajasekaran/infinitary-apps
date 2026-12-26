@@ -5912,6 +5912,7 @@ public enum PhoneMessages {
     public static func `secretsApprovalReason`() -> String { PhoneWords.format("secretsApprovalReason", []) }
     public static func `secretsApprovalReasonCrewmate`() -> String { PhoneWords.format("secretsApprovalReasonCrewmate", []) }
     public static func `secretsApprovalRequest`() -> String { PhoneWords.format("secretsApprovalRequest", []) }
+    public static func `secretsApprovalResources`() -> String { PhoneWords.format("secretsApprovalResources", []) }
     public static func `secretsApprovalRuns`() -> String { PhoneWords.format("secretsApprovalRuns", []) }
     public static func `secretsApprovalSecret`() -> String { PhoneWords.format("secretsApprovalSecret", []) }
     public static func `secretsApprovalSecrets`() -> String { PhoneWords.format("secretsApprovalSecrets", []) }
@@ -16027,6 +16028,7 @@ extension PhoneWords {
         "secretsApprovalReason": [],
         "secretsApprovalReasonCrewmate": [],
         "secretsApprovalRequest": [],
+        "secretsApprovalResources": [],
         "secretsApprovalRuns": [],
         "secretsApprovalSecret": [],
         "secretsApprovalSecrets": [],

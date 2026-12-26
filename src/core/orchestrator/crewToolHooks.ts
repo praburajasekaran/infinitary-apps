@@ -93,6 +93,8 @@ const SECRET_USE_FAILURE = contractChange("secret-use-failure");
 const SECRET_ALWAYS_ALLOWED = contractChange("secret-always-allowed");
 /** That the asking task's allowance covered a run (`secret-task-any-program.md`). */
 const SECRET_TASK_ANY_PROGRAM = contractChange("secret-task-any-program");
+/** Post-approval LoadLine admission for demand-bearing runs (`secret-load-admission.md`). */
+const SECRET_LOAD_ADMISSION = contractChange("secret-load-admission");
 
 /**
  * A task's uses as `machine` reads them: the typed confirmation refusal only
@@ -105,7 +107,8 @@ const SECRET_TASK_ANY_PROGRAM = contractChange("secret-task-any-program");
  * and a failed run's typed reason only where it listed `secret-use-failure`;
  * and that the Always allowed setting allowed a run only where it listed
  * `secret-always-allowed`, and that the task's allowance covered it only
- * where it also listed `secret-task-any-program`.
+ * where it also listed `secret-task-any-program`; and `loadAdmission` only
+ * where it listed `secret-load-admission`.
  */
 export function usesForComputer<
   T extends Pick<SecretUsesElsewhere, "use"> & Partial<Pick<SecretUsesElsewhere, "take">>,
@@ -121,13 +124,31 @@ export function usesForComputer<
   const failure = machines?.listsChange?.(machine, SECRET_USE_FAILURE) === true;
   const allowedBy = machines?.listsChange?.(machine, SECRET_ALWAYS_ALLOWED) === true;
   const byTask = machines?.listsChange?.(machine, SECRET_TASK_ANY_PROGRAM) === true;
-  if (!inPlace && confirmation && runFiles && firstInPlace && failure && allowedBy && byTask)
+  const loadAdmission = machines?.listsChange?.(machine, SECRET_LOAD_ADMISSION) === true;
+  if (
+    !inPlace &&
+    !loadAdmission &&
+    confirmation &&
+    runFiles &&
+    firstInPlace &&
+    failure &&
+    allowedBy &&
+    byTask
+  )
     return uses;
   const take = uses.take;
   return {
     ...uses,
     use: async (computer, input) => {
-      const answer = await uses.use(inPlace ? { ...computer, inPlace: true } : computer, input);
+      const target =
+        inPlace || loadAdmission
+          ? {
+              ...computer,
+              ...(inPlace ? { inPlace: true as const } : {}),
+              ...(loadAdmission ? { loadAdmission: true as const } : {}),
+            }
+          : computer;
+      const answer = await uses.use(target, input);
       const read = confirmation ? answer : forOlderComputer(answer);
       const shaped = runFiles ? read : withoutRunFiles(read);
       const started = firstInPlace ? shaped : withoutFirstInPlace(shaped);

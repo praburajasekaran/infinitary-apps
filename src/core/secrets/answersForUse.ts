@@ -120,7 +120,12 @@ export function answersForUse(context: {
       const begun = new Promise<void>((resolve) => {
         started = resolve;
       });
-      const run = owner.requests.approve(request, proof, "ended", () => started());
+      const run = owner.requests.approve(
+        request,
+        proof,
+        owner.requests.admits(request) ? "started" : "ended",
+        () => started(),
+      );
       await Promise.race([run, begun]);
       return { run };
     });
@@ -148,8 +153,9 @@ export function answersForUse(context: {
     // The run first: the setting meets this run, and a saved decision that
     // meets a waiting use ends it. Save once the run has begun, while the confirmation is fresh,
     // never after a long run has ended.
+    const admits = owner.requests.admits(request);
     let began = false;
-    await owner.requests.approve(request, proofs.use, "launched", () => {
+    await owner.requests.approve(request, proofs.use, admits ? "started" : "launched", () => {
       began = true;
     });
     const state = owner.requests.status(request)?.state;
@@ -163,7 +169,9 @@ export function answersForUse(context: {
       say(state === "invalidated" ? words.changed : words.gone);
       return;
     }
-    say(await saveDecision(owner.protected, proposal.authority, proofs.authority));
+    const saved = await saveDecision(owner.protected, proposal.authority, proofs.authority);
+    if (admits) owner.protected.noteSavedAllow(request);
+    say(saved);
   };
   const deny = async () => {
     await owner.requests.deny(request);

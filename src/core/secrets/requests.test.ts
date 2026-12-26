@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { type Injection, type PreparedUse, SecretRequests, type SecretsBackend } from "./requests";
+import {
+  type Injection,
+  inputDigest,
+  type PreparedUse,
+  SecretRequests,
+  type SecretsBackend,
+  validInjection,
+} from "./requests";
 
 // Intent: INF-1085's disposable first piece, amended by INF-1093's operation boundary.
 const input: Injection = {
@@ -268,5 +275,116 @@ describe("Secrets operation authority (disposable adapters only)", () => {
     expect((await f.owner.inject(input)).state).toBe("denied");
     await f.owner.approve(request.request, "disposable-authentication");
     expect(f.execute).not.toHaveBeenCalled();
+  });
+
+  it("keeps unflagged inputDigest identical, validates demand strictly, and enforces oneOperation on demand changes", async () => {
+    const f = fixture();
+    const withoutDemand = inputDigest(input);
+    const withUndefinedDemand = inputDigest({ ...input, demand: undefined });
+    expect(withUndefinedDemand).toBe(withoutDemand);
+    const demand = { cpu: 2, memoryBytes: 512 * 1024 ** 2 };
+    expect(inputDigest({ ...input, demand })).not.toBe(withoutDemand);
+    expect(validInjection({ ...input, demand })).toBe(true);
+    expect(validInjection({ ...input, demand: { cpu: 0, memoryBytes: 1024 } })).toBe(false);
+    expect(validInjection({ ...input, demand: { cpu: -1, memoryBytes: 1024 } })).toBe(false);
+    expect(validInjection({ ...input, demand: { cpu: Number.NaN, memoryBytes: 1024 } })).toBe(
+      false,
+    );
+    expect(
+      validInjection({ ...input, demand: { cpu: Number.POSITIVE_INFINITY, memoryBytes: 1024 } }),
+    ).toBe(false);
+    expect(validInjection({ ...input, demand: { cpu: 1, memoryBytes: 1.5 } })).toBe(false);
+    expect(
+      validInjection({
+        ...input,
+        demand: { cpu: 1, memoryBytes: 1024, extra: true } as unknown as NonNullable<
+          Injection["demand"]
+        >,
+      }),
+    ).toBe(false);
+
+    await f.owner.inject({ ...input, demand });
+    await expect(
+      f.owner.inject({ ...input, demand: { cpu: 4, memoryBytes: 512 * 1024 ** 2 } }),
+    ).rejects.toThrow("different operation");
+    await expect(f.owner.inject(input)).rejects.toThrow("different operation");
+  });
+
+  it("supports pre-launch cancellation during admit, post-admission revalidation release, and post-launch cancel immunity", async () => {
+    const f = fixture();
+    let releaseAdmit!: (
+      outcome:
+        | { admitted: true; handle?: unknown; release?: (why: string) => void }
+        | { admitted: false; state: "cancelled" | "invalidated" | "unavailable" },
+    ) => void;
+    let enteredAdmit!: () => void;
+    const inAdmit = new Promise<void>((resolve) => {
+      enteredAdmit = resolve;
+    });
+    f.prepared.admit = (signal) =>
+      new Promise((resolve) => {
+        enteredAdmit();
+        releaseAdmit = resolve;
+        signal.addEventListener("abort", () => resolve({ admitted: false, state: "cancelled" }), {
+          once: true,
+        });
+      });
+
+    const requested = await f.owner.inject(input);
+    expect(f.owner.admits(requested.request)).toBe(true);
+    expect(f.owner.canCancel(requested.request)).toBe(true);
+
+    const approval = f.owner.approve(requested.request, "disposable-authentication", "started");
+    await approval;
+    await inAdmit;
+    expect(f.owner.status(requested.request)?.state).toBe("executing");
+    expect(f.owner.canCancel(requested.request)).toBe(true);
+    expect(f.execute).not.toHaveBeenCalled();
+
+    const cancelled = await f.owner.cancel(requested.request);
+    expect(cancelled?.state).toBe("cancelled");
+    expect(f.owner.canCancel(requested.request)).toBe(false);
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.dispose).toHaveBeenCalledWith("cancelled");
+
+    // Post-admission revalidation failure releases the admitted handle and never executes.
+    const f2 = fixture();
+    const release = vi.fn();
+    f2.prepared.admit = async () => ({ admitted: true, handle: "h1", release });
+    f2.prepared.current = async () => false;
+    const req2 = await f2.owner.inject({ ...input, id: "recheck-fail" });
+    await f2.owner.approve(req2.request, "disposable-authentication");
+    expect(f2.owner.status(req2.request)?.state).toBe("invalidated");
+    expect(release).toHaveBeenCalledWith("changed");
+    expect(f2.execute).not.toHaveBeenCalled();
+
+    // Once past the launch boundary, cancel cannot cancel and canCancel is false.
+    const f3 = fixture();
+    let finishExecute!: () => void;
+    let startedExecute!: () => void;
+    const inExecute = new Promise<void>((resolve) => {
+      startedExecute = resolve;
+    });
+    const doneExecute = new Promise<void>((resolve) => {
+      finishExecute = resolve;
+    });
+    f3.prepared.admit = async () => ({ admitted: true, handle: "h3" });
+    f3.prepared.execute = async (launched, admitted) => {
+      expect(admitted).toBe("h3");
+      launched?.();
+      startedExecute();
+      await doneExecute;
+      return { exitCode: 0 };
+    };
+    const req3 = await f3.owner.inject({ ...input, id: "post-launch" });
+    const run3 = f3.owner.approve(req3.request, "disposable-authentication");
+    await inExecute;
+    expect(f3.owner.canCancel(req3.request)).toBe(false);
+    const afterCancel = await f3.owner.cancel(req3.request);
+    expect(afterCancel?.state).toBe("executing");
+    finishExecute();
+    await run3;
+    expect(f3.owner.status(req3.request)?.state).toBe("completed");
+    void releaseAdmit;
   });
 });

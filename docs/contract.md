@@ -329,6 +329,14 @@ A worker that predates browser policy cannot revoke just one capability from an 
 
 A crewmate there lists the home's Secrets catalog (`docs/secrets.md`, "Current command seam") over the metadata-only `inf:work:secrets` read and the placed spec's `secrets`; no work request asks for a use.
 The home sends `secrets` on the same terms as `integrations`, and its transport is included in the current work major.
+`secret-load-admission` adds optional `demand` (`loadDemandSchema.strict()`) to `secretRecipientFactsSchema` on `inf:work:secret-use` `check` and `inject`,
+adds `await-approval` and `await-end` (and the `{ approved: true }` answer) to `inf:work:secret-use`,
+and adds `outcome: "cancelled"` to `ended` for pre-launch cancellation or refusal before values are taken (`src/shared/contract-changes/secret-load-admission.md`).
+Both peers fail closed on a demand-bearing `check` or `inject` when the other peer does not list `secret-load-admission`,
+while requests without `demand` never send the new fields or ops and continue across older peers unchanged.
+`secretStateSchema` stays unchanged,
+so `secret-load-admission` is a minor contract addition:
+approved uses queued in `LoadLine` report `executing` externally while pre-launch cancellation stays internal until launch.
 
 A placed card carries the optional `riskDeclaration`, `browserHandoff.signIn`, an action's `declines`, `asking`, `designOnly`, `continues`, `answering` and `request_write` effects, and a placed `check_change` the optional `pull`, `absentChecks` and `skipRules` declarations of a merge review.
 `PlacedToolFieldCoverage` (`src/core/session/toolCrossing.ts`) fails the build when a field of a crewmate tool's host callback has no place in its work request (`WORK_TOOL_REQUESTS`, `src/shared/workTools.ts`), when the callback takes another count of arguments than its request carries plus the tool's cancellation or its last argument is not that cancellation, or when a name its request carries is not one of the request's fields, naming the request and the fault, and checks a card's actions, its `browserHandoff` and the card tool's refusal record one level further; the host-resolved card fields (`attachment`, `risk`, `afterMerge`, `aboutTask`), the first mate's `taskId` and `reviewTaskId`, and `github_write`'s release `file`, which the computer refuses before sending, are left out.

@@ -7070,6 +7070,7 @@
     <string name="secretsApprovalReason">Důvod</string>
     <string name="secretsApprovalReasonCrewmate">Důvod člena posádky</string>
     <string name="secretsApprovalRequest">Požadavek</string>
+    <string name="secretsApprovalResources">Zdroje</string>
     <string name="secretsApprovalRuns">Spouští</string>
     <string name="secretsApprovalSecret">Tajný údaj</string>
     <string name="secretsApprovalSecrets">Tajné údaje</string>

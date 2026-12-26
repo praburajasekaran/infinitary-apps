@@ -246,8 +246,13 @@ export class SecretRemoteDecisions {
       );
       if (!checked) return;
       allowed = true;
+      const admitted = new Set(signed.filter((request) => owner.requests.admits(request)));
       for (const [i, request] of signed.entries())
-        await owner.requests.approve(request, checked.proofs[i], "launched");
+        await owner.requests.approve(
+          request,
+          checked.proofs[i],
+          admitted.has(request) ? "started" : "launched",
+        );
       for (const request of input.refused)
         if (owner.requests.status(request)?.state === "waiting") await owner.requests.deny(request);
       if (
@@ -262,7 +267,11 @@ export class SecretRemoteDecisions {
           try {
             const saved =
               !this.host.options.alwaysOff?.() && checked.save ? await checked.save() : "refused";
-            if (saved !== "stored") notKept = NOT_KEPT[saved];
+            if (saved === "stored") {
+              for (const request of admitted) owner.protected.noteSavedAllow(request);
+            } else {
+              notKept = NOT_KEPT[saved];
+            }
           } catch {
             // The run started. An interrupted authority write needs reconciliation, not a retry.
             notKept = "unconfirmed";

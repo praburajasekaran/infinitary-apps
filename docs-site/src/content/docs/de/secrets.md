@@ -92,6 +92,7 @@ Die Karte sagt genau, was es erhalten würde:
 
 - **Geheimnis**: jedes Geheimnis und der Name, unter dem das Programm es bekommt.
 - **Führt aus**: der genaue Befehl.
+- **Ressourcen**: die Prozessoren und der Arbeitsspeicher, die der Lauf angegeben hat, wenn ein rechenintensiver Lauf danach fragt.
 - **Grund des Crewmitglieds**: der Grund des Crewmitglieds, in seinen eigenen Worten.
 
 **Alles, was überprüft wurde** listet auf, was Infinitary am Programm überprüft hat und was es nicht überprüfen konnte.
@@ -116,6 +117,7 @@ Nennt der Grund des Crewmitglieds einen Test, etwa das Ausprobieren eines Sprach
 Erlauben bestätigt nie etwas anderes, etwa ein Deployment oder das Senden von etwas.
 Das Crewmitglied erfährt, wann sein Programm startet, damit es weiterarbeitet, und ob der Lauf zu Ende gegangen ist, nie, was er ausgegeben hat.
 Eine Anfrage wartet auf dich, solange ihre Aufgabe offen ist, du kannst sie also auch Stunden später beantworten.
+Hat ein rechenintensiver Lauf seine Prozessoren und seinen Arbeitsspeicher angegeben, wartet er nach deiner Erlaubnis in der Warteschlange dieses Computers für schwere Läufe auf seinen Platz, bevor er ein Geheimnis erhält.
 Hat sich inzwischen etwas geändert, das sie nutzen würde, etwa das Programm oder das Geheimnis, führt Infinitary nichts aus, und das Crewmitglied fragt erneut.
 Fragt ein Crewmitglied erneut nach demselben Programm mit denselben Geheimnissen, aktualisiert es seinen wartenden Lauf, statt einen neuen hinzuzufügen.
 Schließt sich Infinitary, während eine Anfrage wartet oder ihr Programm läuft, erfährt das Crewmitglied beim nächsten Öffnen von Infinitary, wie es ausgegangen ist.

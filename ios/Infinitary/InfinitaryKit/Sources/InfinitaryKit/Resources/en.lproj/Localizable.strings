@@ -5675,6 +5675,7 @@
 "secretsApprovalReason" = "Its reason";
 "secretsApprovalReasonCrewmate" = "Crewmate's reason";
 "secretsApprovalRequest" = "Request";
+"secretsApprovalResources" = "Resources";
 "secretsApprovalRuns" = "Runs";
 "secretsApprovalSecret" = "Secret";
 "secretsApprovalSecrets" = "Secrets";

@@ -7070,6 +7070,7 @@
     <string name="secretsApprovalReason">Powód</string>
     <string name="secretsApprovalReasonCrewmate">Powód członka załogi</string>
     <string name="secretsApprovalRequest">Prośba</string>
+    <string name="secretsApprovalResources">Zasoby</string>
     <string name="secretsApprovalRuns">Uruchamia</string>
     <string name="secretsApprovalSecret">Sekret</string>
     <string name="secretsApprovalSecrets">Sekrety</string>

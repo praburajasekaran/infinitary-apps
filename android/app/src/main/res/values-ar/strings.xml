@@ -7534,6 +7534,7 @@
     <string name="secretsApprovalReason">سببه</string>
     <string name="secretsApprovalReasonCrewmate">سبب فرد الطاقم</string>
     <string name="secretsApprovalRequest">الطلب</string>
+    <string name="secretsApprovalResources">الموارد</string>
     <string name="secretsApprovalRuns">يشغّل</string>
     <string name="secretsApprovalSecret">السر</string>
     <string name="secretsApprovalSecrets">الأسرار</string>

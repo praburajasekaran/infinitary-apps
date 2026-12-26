@@ -92,6 +92,7 @@ La carte indique exactement ce qui le recevrait :
 
 - **Secret** : chaque secret, et le nom sous lequel le programme le reçoit.
 - **Exécute** : la commande exacte.
+- **Ressources** : les processeurs et la mémoire déclarés par l’exécution, lorsqu’une exécution lourde les demande.
 - **Raison de l’équipier** : la raison de l’équipier, dans ses propres mots.
 
 **Tout ce qui a été vérifié** liste ce qu’Infinitary a vérifié sur le programme, et ce qu’il n’a pas pu vérifier.
@@ -116,6 +117,7 @@ Quand la raison de l’équipier nomme un test, comme essayer un appel vocal, au
 Autoriser n’approuve jamais rien d’autre, comme déployer ou envoyer quelque chose.
 L’équipier apprend quand son programme démarre, pour continuer son travail, puis si l’exécution s’est terminée, jamais ce qu’elle a affiché.
 Une demande vous attend tant que sa tâche est ouverte, vous pouvez donc y répondre des heures plus tard.
+Si une exécution lourde a déclaré ses processeurs et sa mémoire, elle attend son tour dans la file d’exécutions lourdes de cet ordinateur après votre autorisation, avant de recevoir le moindre secret.
 Si quelque chose qu’elle utiliserait a changé entre-temps, comme le programme ou le secret, Infinitary n’exécute rien et l’équipier demande de nouveau.
 Un équipier qui redemande le même programme avec les mêmes secrets met à jour son exécution en attente au lieu d’en ajouter une.
 Si Infinitary se ferme pendant qu’une demande attend ou que son programme tourne, l’équipier apprend comment elle s’est terminée à la prochaine ouverture d’Infinitary.

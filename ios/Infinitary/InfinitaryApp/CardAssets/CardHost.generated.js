@@ -181030,6 +181030,41 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
     }
     return `Request`;
   }
+  function secretsApprovalResources() {
+    switch (currentLanguage()) {
+      case "ar":
+        return `الموارد`;
+      case "cs":
+        return `Zdroje`;
+      case "de":
+        return `Ressourcen`;
+      case "es":
+        return `Recursos`;
+      case "fr":
+        return `Ressources`;
+      case "ja":
+        return `リソース`;
+      case "ko":
+        return `리소스`;
+      case "pl":
+        return `Zasoby`;
+      case "pt-BR":
+        return `Recursos`;
+      case "ru":
+        return `Ресурсы`;
+      case "vi":
+        return `Tài nguyên`;
+      case "zh-Hans":
+        return `资源`;
+      case "zh-Hant":
+        return `資源`;
+      case "en-XA":
+        return `[Ŕéšöûŕçéš ~~~]`;
+      case "ar-XB":
+        return `‮Resources‬`;
+    }
+    return `Resources`;
+  }
   function secretsApprovalRuns() {
     switch (currentLanguage()) {
       case "ar":
@@ -346268,6 +346303,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
     secretsApprovalReason,
     secretsApprovalReasonCrewmate,
     secretsApprovalRequest,
+    secretsApprovalResources,
     secretsApprovalRuns,
     secretsApprovalSecret,
     secretsApprovalSecrets,
@@ -354967,6 +355003,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
     "secretsApprovalReason": [],
     "secretsApprovalReasonCrewmate": [],
     "secretsApprovalRequest": [],
+    "secretsApprovalResources": [],
     "secretsApprovalRuns": [],
     "secretsApprovalSecret": [],
     "secretsApprovalSecrets": [],

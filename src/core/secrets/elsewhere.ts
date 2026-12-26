@@ -39,6 +39,14 @@ export type ElsewhereHost = {
   requesters: UseRequesters;
 };
 
+/** How a placed demand-bearing run's pre-consumption admission gate settles. */
+type RemoteTakeOutcome = "ready" | "cancelled" | "invalidated" | "unavailable";
+
+type RemoteGate = {
+  settled?: RemoteTakeOutcome;
+  resolve?: (outcome: RemoteTakeOutcome) => void;
+};
+
 /**
  * Uses a task on a computer that runs work asks the home for (docs/secrets.md,
  * "On a computer that runs work"), for Settings' controller (`SecretsSettings`),
@@ -56,6 +64,12 @@ export class SecretUsesElsewhere {
    * restart answers the use's durable receipt. Process-local, as `elsewhereOf` is.
    */
   private readonly formerlyOf = new Map<string, { computer: string; task: string }>();
+  /**
+   * Pre-consumption admission gates for placed runs declaring resource demand:
+   * each holds Home before vault opening and `consumed` until the work
+   * computer's LoadLine admits the run and calls `take` (or cancels/invalidates).
+   */
+  private readonly remoteGates = new Map<string, RemoteGate>();
 
   constructor(private readonly host: ElsewhereHost) {}
 
@@ -89,6 +103,8 @@ export class SecretUsesElsewhere {
         : null;
     switch (input.op) {
       case "check": {
+        if (input.facts.demand !== undefined && context.computer.loadAdmission !== true)
+          return { check: { problem: "unavailable" } };
         const check = owner
           ? await owner.requests.checkElsewhere(
               context.computer,
@@ -112,6 +128,8 @@ export class SecretUsesElsewhere {
       }
       case "inject": {
         if (!owner) return { receipt: { request: input.id, state: "unavailable" } };
+        if (input.facts.demand !== undefined && context.computer.loadAdmission !== true)
+          return { receipt: { request: input.id, state: "unavailable" } };
         // The computer names the intent too, so a run there never answers one asked here.
         const intent = taskIntent(context.task, `${context.computer.id}\u0000${input.id}`);
         const handed = await owner.requests.injectElsewhere(
@@ -122,8 +140,15 @@ export class SecretUsesElsewhere {
             facts: input.facts as RecipientFacts,
             ...(input.checkedAgain ? { checkedAgain: [...input.checkedAgain] } : {}),
             computer: { ...context.computer },
-            hand: (request, values, authorized, launched) =>
-              this.handoffs.hand(request, values, authorized, launched),
+            hand: (request, values, authorized, launched) => {
+              if (!this.elsewhereOf.has(request)) return Promise.resolve("undeliverable");
+              return this.handoffs.hand(request, values, authorized, launched);
+            },
+            ...(input.facts.demand !== undefined
+              ? {
+                  waitForRemoteTake: (request, signal) => this.waitForRemoteTake(request, signal),
+                }
+              : {}),
           },
           { task: context.task },
         );
@@ -166,14 +191,68 @@ export class SecretUsesElsewhere {
               : null,
         };
       }
+      case "await-approval": {
+        if (!owner) return { receipt: null };
+        for (;;) {
+          if (!mine(input.request)) return { receipt: null };
+          const status = owner.requests.status(input.request);
+          if (!status) return { receipt: null };
+          if (status.state === "executing" && !this.handoffs.taken(input.request))
+            return { approved: true as const };
+          if (status.state !== "waiting") return { receipt: receipt(status) };
+          const expires = owner.requests.pending(input.request)?.expires ?? this.host.now();
+          await this.handoffs.wait(input.request, expires, this.host.now());
+        }
+      }
+      case "await-end": {
+        if (!owner) return { receipt: null };
+        for (;;) {
+          if (!mine(input.request)) return { receipt: null };
+          const status = owner.requests.status(input.request);
+          if (!status) return { receipt: null };
+          if (
+            (status.state !== "waiting" && status.state !== "executing") ||
+            this.handoffs.taken(input.request)
+          )
+            return { receipt: receipt(status) };
+          await this.handoffs.wait(
+            input.request,
+            this.host.now() + SECRET_REQUEST_LIFETIME_MS,
+            this.host.now(),
+          );
+        }
+      }
       case "cancel": {
         if (!owner || !mine(input.request)) return { receipt: null };
         this.host.requesters.left(input.request, context.task);
         return { receipt: receipt(await owner.requests.cancel(input.request)) };
       }
-      case "ended":
-        if (mine(input.request)) this.handoffs.ended(input.request, input.result);
+      case "ended": {
+        if (!mine(input.request)) return { ok: true };
+        if (
+          !this.handoffs.taken(input.request) &&
+          (this.remoteGates.has(input.request) ||
+            (owner?.requests.admits(input.request) && owner.requests.canCancel(input.request)))
+        ) {
+          const outcome: RemoteTakeOutcome =
+            "outcome" in input.result
+              ? input.result.outcome === "cancelled"
+                ? "cancelled"
+                : input.result.outcome === "changed"
+                  ? "invalidated"
+                  : "unavailable"
+              : "unavailable";
+          this.settleRemoteGate(input.request, outcome, true);
+          return { ok: true };
+        }
+        if ("outcome" in input.result) {
+          if (input.result.outcome !== "cancelled")
+            this.handoffs.ended(input.request, { outcome: input.result.outcome });
+        } else {
+          this.handoffs.ended(input.request, input.result);
+        }
         return { ok: true };
+      }
     }
   }
 
@@ -204,6 +283,8 @@ export class SecretUsesElsewhere {
       const status = owner.requests.status(request);
       if (!status) return { state: "unavailable" };
       if (status.state === "executing" && !this.handoffs.taken(request)) {
+        // Release a demand-bearing run's pre-consumption gate so Home revalidates and stages values.
+        this.settleRemoteGate(request, "ready", owner.requests.admits(request));
         // Started, its values not yet handed: they follow at once.
         await this.handoffs.wait(
           request,
@@ -226,18 +307,64 @@ export class SecretUsesElsewhere {
    * unavailable instead of spending values later.
    */
   elsewhereGone(context: { task: string; computer: string }): void {
+    const owner = this.host.owner();
     for (const [request, placed] of [...this.elsewhereOf]) {
       if (placed.computer !== context.computer || placed.task !== context.task) continue;
       this.elsewhereOf.delete(request);
       this.formerlyOf.set(request, placed);
+      this.settleRemoteGate(request, "cancelled");
       this.handoffs.gone(request);
-      if (this.host.owner()?.requests.status(request)?.state === "waiting")
-        void this.host
-          .owner()
-          ?.requests.cancel(request)
-          .catch(() => undefined);
+      if (owner?.requests.canCancel(request))
+        void owner.requests.cancel(request).catch(() => undefined);
       this.handoffs.wake(request);
     }
+  }
+
+  /**
+   * Pauses a demand-bearing placed run after approval and before vault open or
+   * `consumed` until the work computer's LoadLine admits it and calls `take`,
+   * or either side cancels or invalidates it.
+   */
+  private waitForRemoteTake(request: string, signal: AbortSignal): Promise<RemoteTakeOutcome> {
+    if (signal.aborted) {
+      this.remoteGates.delete(request);
+      this.handoffs.wake(request);
+      return Promise.resolve("cancelled");
+    }
+    const existing = this.remoteGates.get(request);
+    if (existing?.settled) {
+      this.remoteGates.delete(request);
+      return Promise.resolve(existing.settled);
+    }
+    return new Promise<RemoteTakeOutcome>((resolve) => {
+      const gate: RemoteGate = {};
+      const finish = (outcome: RemoteTakeOutcome) => {
+        signal.removeEventListener("abort", onAbort);
+        if (this.remoteGates.get(request) === gate) this.remoteGates.delete(request);
+        resolve(outcome);
+        this.handoffs.wake(request);
+      };
+      const onAbort = () => finish("cancelled");
+      gate.resolve = finish;
+      this.remoteGates.set(request, gate);
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.handoffs.wake(request);
+    });
+  }
+
+  private settleRemoteGate(request: string, outcome: RemoteTakeOutcome, remember = false): boolean {
+    const gate = this.remoteGates.get(request);
+    if (gate?.resolve) {
+      this.remoteGates.delete(request);
+      gate.resolve(outcome);
+      return true;
+    }
+    if (gate?.settled) return false;
+    if (remember) {
+      this.remoteGates.set(request, { settled: outcome });
+      return true;
+    }
+    return false;
   }
 }
 

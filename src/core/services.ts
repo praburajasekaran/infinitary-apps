@@ -996,6 +996,7 @@ async function buildServices(
     broadcastEvent,
     alwaysOff: () => policy.current().effective.disableSecretsWithoutAsking === true,
     pageKeys: () => readBrowsers()?.pageKeys,
+    load: loadLine,
   });
   secretKeys.attach(secrets);
   // A Google sign-in an earlier version kept in its own file, the keys an

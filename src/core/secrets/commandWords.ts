@@ -1,3 +1,4 @@
+import type { LoadDemandCheck } from "../placed/loadLine";
 import type { CopiedSlot } from "./recipient";
 import type { InjectAnswer, UseCheck, UseCheckProblem, UseFailure, UseReceipt } from "./requests";
 
@@ -183,6 +184,30 @@ export const SECRETS_COPY_WORDS = {
     "If the captain presses Allow for this task on its card, this run and the task's later runs with these secrets, of any program, start where they are, beside their files.",
 } as const;
 
+function loadCheckWords(load: LoadDemandCheck): string {
+  // i18n-exempt: served to the asking agent, which reads English
+  switch (load.status) {
+    case "ready":
+      return "The heavy-run line can admit this resource demand now.";
+    case "would-wait":
+      if (load.reason === "disk")
+        return "The heavy-run line would hold this run after approval until disk space is above the floor.";
+      if (load.reason === "capacity")
+        return "The heavy-run line would queue this run after approval until enough processor and memory room is free.";
+      return "The heavy-run line would queue this run after approval behind earlier runs.";
+    case "pressure":
+      return "The heavy-run line would hold this run after approval while memory pressure is high.";
+    case "readings-unavailable":
+      return "The heavy-run line would hold this run after approval until a fresh resource reading is available.";
+    case "exceeds-computer":
+      return "The declared memory exceeds this computer's installed memory, so inject will refuse this run.";
+    case "moving":
+      return "This task is moving between computers, so the heavy-run line cannot admit this run now.";
+    case "unavailable":
+      return "The heavy-run line is unavailable, so inject cannot admit this run now.";
+  }
+}
+
 export function checkWords(check: UseCheck): string {
   if ("problem" in check) return SECRETS_CHECK_WORDS.problem[check.problem];
   const words =
@@ -197,6 +222,7 @@ export function checkWords(check: UseCheck): string {
     ...(check.copies ?? []).map((slot) => SECRETS_COPY_WORDS.slot[slot]),
     ...(check.firstInPlace ? [SECRETS_COPY_WORDS.firstInPlace] : []),
     ...(check.privateCopy ? [SECRETS_FILES_WORDS.check] : []),
+    ...(check.load ? [loadCheckWords(check.load)] : []),
     SECRETS_COPY_WORDS.environment,
   ].join(" ");
 }

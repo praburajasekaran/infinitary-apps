@@ -46,11 +46,14 @@ On a computer whose app lists the contract change `secret-uses-elsewhere`, the s
 One that also lists `secret-asks-elsewhere` asks the home to keep a secret too, and its crewmate reads the same line as one here; one without it reads `CREWMATE_SECRETS_THERE_LINE`: the same words without the ask to keep a secret, which that command does not offer.
 On an older one, `inject`, `status` and `cancel` answer `unavailable` with a fixed explanation, no value, receipt, approval or custody reaches it, and its crewmate reads `CREWMATE_SECRETS_CATALOG_LINE`.
 `inject --env '{"SERVICE_TOKEN":"s1"}' --reason 'Check staging' --id staging-check -- /bin/sh ./scripts/check-staging.sh` submits references and an explicit argument vector.
+Both `check` and `inject` also accept optional paired `--processors <number>` and `--memory-mib <number>` flags to declare a heavy run's host CPU and memory needs for the executing computer's heavy-run line ("Heavy-run admission");
+partial or invalid flags refuse with exit 2 before anything reaches Secrets,
+and requests without them behave as before.
 The example neither approves that script nor reads a secret.
 The channel adds the calling shell's working folder as the request's working directory, which the recipient binds like any other fact and which never grants authority.
 A request may name a slash-rooted folder or a fully qualified Windows drive path; the recipient checks the folder on the computer where the program would run.
 `status <request>` reads a receipt and never executes again, or a bring's or an ask's state by the id it was made with; an id the task never used answers `unknown` with words saying so, never a bare `unavailable` (`SECRETS_STATUS_WORDS`, `commandWords.ts`).
-`cancel <request>` withdraws unused authority.
+`cancel <request>` withdraws unused authority while a request waits for approval or waits in the heavy-run line before launch, and never claims to stop or undo an already-started program.
 `check --env '<references>' -- <program> [args...]` is the crew's pre-check (see "The crew's pre-check").
 Both take the program and its arguments only after `--`: a word before `--`, a missing `--` or no program refuses with exit 2 before anything reaches Secrets, naming the first stray word and saying to quote a value with spaces as one word (`programAfterDash`, `src/core/axi/cli.ts`).
 A multi-word `--reason` that lost its quotes, in Git Bash or through Windows PowerShell 5.1's `.cmd` launcher, which splits a value at a double quote inside it, would otherwise leave its second word as the program.
@@ -67,6 +70,10 @@ Every request is checked before its card, and the crew can run the same checks i
 Those commands, the load wrapper among them, reach their task only from the task's own shell, which a protected run never is, so such a run could never work.
 It answers the first failed check as a typed `problem` (`secret`, `folder`, `variable`, `program`, `interpreter`, `task-command`, `unavailable` or `confirmation`, `UseCheckProblem` in `requests.ts`), or the checked run: the program and interpreter by real path, each file argument, the working folder, and the saved decision the exact run meets (`never`, `ask` or `allow`), where an `ask` the asking task's Allow for this task covers answers `allow`, as its use runs with no card, here and on a computer that runs work alike.
 The checked run also names each part that would start from a private copy (`copies`: `program`, `interpreter`, `script` or `files`, `copiedSlots` in `recipient.ts`, read from the bound facts alone), and `firstInPlace` when the run would raise a card that offers Allow for this task, which starts it where it is, and its script or a file argument would otherwise run from a copy; on a computer that runs work the home's check answer says the card offers the button (`firstInPlace` under `secret-first-run-in-place`).
+When `--processors` and `--memory-mib` are supplied,
+`check` also asks the executing computer's `LoadLine` (`checkDemand`) whether that demand can be admitted,
+returning `demand` and `load` beside the decision without reserving any capacity,
+and refuses when the line is unavailable or either peer lacks `secret-load-admission`.
 The words beside it say what each copy leaves out: a copied script or program runs without the files beside it, so a script that loads them, as npm, pnpm and yarn do, fails there, and a file argument is a read-only copy, so a program that runs one, such as `env`, fails; and only the recipient's few variables reach the run, never the crewmate's shell.
 The check reads nothing of a file but a script's `#!` line and a program's first bytes, so its words never predict whether this program needs what a copy leaves out; the crewmate judges that.
 A script that a task command starts from inside it passes the check, and fails when it runs.
@@ -979,6 +986,15 @@ A script's interpreter is started directly with the script's copy, so neither it
 A `#!` line needs an absolute interpreter and at most one argument; `#!/usr/bin/env NAME` resolves NAME on the search path when the use is prepared, and any other form is refused.
 The working directory is bound by its real path.
 The recipient's environment is a short list of base variables from the host environment plus the approved values (`RECIPIENT_VARIABLES`: the search path, home folder, user and language names, time zone, temporary folder, terminal and `INFINITARY_GIT_DIR`, which the app's own `git` first on the search path needs to find its tree); a mapping onto a base variable is refused.
+`recipientBase()`,
+`RECIPIENT_VARIABLES` and `WINDOWS_RECIPIENT_VARIABLES` stay unchanged when a run declares heavy-run demand:
+the recipient never receives `INFINITARY_AXI_*`,
+`INFINITARY_LOAD_HOLD`,
+task-channel credentials or load handles.
+`RecipientFacts` includes optional `demand` only when declared, so requests without the flags keep their exact digests and operation keys.
+`PreparedRecipient.launch` accepts optional `ownGroup`,
+`onSpawn` and `onExit` hooks so a demand-bearing run starts in its own POSIX process group (`detached: true`,
+`pgid === pid`) or attaches to a Windows job (`windowsJobs.lead`) and reports its start and exit to `LoadLine`.
 Its output stays private and is removed with its folder when the use ends; removal is not secure erasure ("Files a run saves").
 Opening private output files and rechecking the bound recipient finish before the owner's final synchronous authorization check, with no await between that check and process spawn.
 The operation key a rule names is the digest of these facts, except inside a task's working copy ("A decision that follows the project").
@@ -1051,6 +1067,50 @@ If an enrolled Mac or Windows PC window can confirm the person, Remove and Stop 
 Without such a window they stay off.
 The use card that offers only Not now ("Saved decisions") remains for a computer that stops confirming while a card waits.
 
+### Heavy-run admission
+
+A heavy command that needs a secret cannot run through `infinitary-load-axi`, because a protected run starts outside the task's shell ("The crew's pre-check").
+Instead, `infinitary-secrets-axi check` and `inject` accept optional paired `--processors` and `--memory-mib` flags validated against `loadDemandSchema`.
+Partial flags or invalid numbers fail closed with exit 2 before anything reaches Secrets, and requests without the flags behave unchanged.
+
+Declared demand is shown on the approval card (under `Resources` and in Everything that was checked,
+as well as to remote approvers) and is bound into the request digest and operation key (`RecipientFacts.demand` and `placedOperation`).
+During `check`,
+the executing computer's `LoadLine.checkDemand` reports whether the demand is `ready`,
+`would-wait` (`line`,
+`capacity` or `disk`),
+`pressure`,
+`readings-unavailable`,
+`exceeds-computer`,
+`moving` or `unavailable` without taking any reservation.
+During `inject`, `ProtectedSecrets` fails closed before raising an approval card if `LoadLine` is absent, unavailable or already reports `exceeds-computer`.
+
+No `LoadLine` capacity is reserved while Secrets approval is pending.
+Once approved, the run enters `LoadLine.reserveHost` on the executing computer before opening the vault, handing off secret values or journaling `consumed`.
+Approval card presses on demand-bearing runs finish on `started` rather than waiting for `launched`,
+so the press turn closes promptly,
+`Always allow` and `Allow for this task` save while proofs are fresh,
+and `ProtectedSecrets.noteSavedAllow` refreshes the queued run's decision snapshot while still letting later revocations invalidate it.
+While queued in `LoadLine`,
+the run reports `executing` externally (`secretStateSchema` stays unchanged) and keeps no persisted hold in `holds.json`;
+a restart reconciles it as `invalidated` with no phantom hold.
+Cancelling before launch (`secrets cancel`,
+`load cancel` or closing the task) aborts the `LoadLine` wait,
+releases the reservation and settles `cancelled` without opening the vault or journaling `consumed`.
+
+When `LoadLine` admits the run,
+`ProtectedSecrets` revalidates custody,
+vault entry versions and revisions,
+saved decisions and task allowances (preserving `demand` across in-place rebinding in `boundInPlace` and `bindInPlace`),
+and bound recipient files before journaling `consumed`,
+opening the vault and spawning.
+If revalidation fails or the operating system refuses to start the program (`notStarted`), `HostAdmission.release` frees the unattached `LoadLine` reservation cleanly.
+Once spawned,
+`HostAdmission.attach(pid)` binds the recipient's POSIX process group or Windows job in `LoadLine` until the group or job exits,
+surviving descendants included,
+and `HostAdmission.exited()` triggers immediate re-observation when the direct child exits.
+Cancelling after launch never reports `cancelled` or implies that an external effect was undone.
+
 ## On a computer that runs work
 
 A crewmate on a computer that runs work asks for a use as one here does, and Secrets on the home decides it (INF-4207's plan, piece 6).
@@ -1068,6 +1128,29 @@ A program keeps running when its task closes, and a report of how it ended count
 The values cross only the authenticated work route, as base64 strings that JavaScript cannot fill with zeros, and the ledger of work requests keeps neither channel.
 The home must be in reach to start a new use: a take that cannot reach the home starts nothing, and the home ends the use when no take arrives.
 That computer keeps each task's receipts in the task's folder (`secret-receipts.json`, written by `PlacedTasks`, never a value), so its command lists them after it starts again.
+A placed run that declares `--processors` and `--memory-mib` requires both peers to list `secret-load-admission` (`UseComputer.loadAdmission` on the home and `takesLoadAdmission` on the work computer);
+either peer without it fails closed on demand-bearing `check` or `inject`,
+while requests without `demand` continue across older peers unchanged.
+For a placed demand-bearing `inject`,
+the work computer checks its own `LoadLine.checkDemand` first,
+sends `demand` in `facts`,
+and awaits approval with `inf:work:secret-use` `await-approval` while reserving nothing on its `LoadLine`.
+After approval,
+the home pauses at its pre-consumption remote-take gate (vault closed,
+`consumed` unwritten,
+`SecretHandoffs` empty) while the work computer queues in its own `LoadLine.reserveHost` and watches the home with `await-end`.
+Pre-launch cancellation or invalidation on either side aborts the work computer's wait and settles the home (using `ended` with `outcome: "cancelled"` when cancelled locally) without opening the vault or journaling `consumed`.
+Once the work computer's `LoadLine` admits the run,
+it aborts `await-end`,
+rechecks its bound files,
+and calls `inf:work:secret-take`,
+which releases the home's gate to revalidate custody,
+vault revisions,
+saved decisions and task allowances before journaling `consumed`,
+opening the vault and handing off the values;
+the work computer then rebinds in place with `demand` preserved when `inPlace` applies,
+spawns the recipient in its own process group or Windows job,
+and attaches it to its `LoadLine` until exit.
 `status` asks the home first, which still answers a use whose conversation there closed or restarted while the home runs; when the home no longer knows it as that task's there, such as after the home started again, the command answers the kept receipt, read as the journal reads a restart (a use still waiting is `invalidated`, one executing is `unknown`), unless this process still follows its program.
 
 Allow for this task reaches a run there too (INF-10598's plan, part 1, for the outside request #532), when that computer lists `secret-task-yes-elsewhere`: the work route marks it (`UseComputer.inPlace`, set by `usesForComputer` in `crewToolHooks.ts` from that computer's listed changes, never from the request), and only then does the card offer the button.

@@ -4947,6 +4947,7 @@
   {"said":{"m":"secretsApprovalReason"},"words":"Its reason"},
   {"said":{"m":"secretsApprovalReasonCrewmate"},"words":"Crewmate's reason"},
   {"said":{"m":"secretsApprovalRequest"},"words":"Request"},
+  {"said":{"m":"secretsApprovalResources"},"words":"Resources"},
   {"said":{"m":"secretsApprovalRuns"},"words":"Runs"},
   {"said":{"m":"secretsApprovalSecret"},"words":"Secret"},
   {"said":{"m":"secretsApprovalSecrets"},"words":"Secrets"},

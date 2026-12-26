@@ -102,6 +102,7 @@ import {
 } from "./requests";
 import { type SealHost, SecretsRecovery } from "./settingsRecovery";
 import { identitiesOf, savedIdentities } from "./settingsUseView";
+import { cardGroupOf } from "./useCards";
 import { SecretUseOffers } from "./useOffers";
 
 export type SecretsSettingsOptions = {
@@ -430,7 +431,12 @@ export class SecretsSettings {
 
   private receiptChanged(receipt: UseReceipt): void {
     this.usesElsewhere.handoffs.wake(receipt.request);
-    if (receipt.state !== "waiting" && receipt.state !== "executing") {
+    if (receipt.state === "executing") {
+      if (this.useOffers.cards.has(receipt.request)) {
+        const card = this.useOffers.cards.card(receipt.request);
+        if (!this.offers.deciding.has(cardGroupOf(card))) this.useOffers.withdrawUseCard(receipt);
+      }
+    } else if (receipt.state !== "waiting") {
       this.useOffers.ended(receipt);
       this.appServices.ending.get(receipt.request)?.(receipt);
       for (const task of this.requesters.ended(receipt.request)) {
@@ -1172,7 +1178,11 @@ export class SecretsSettings {
     // A close the save missed ends the allowance at the next start (`ready`).
     let { ended } = await owner.protected.endTaskAllowance({ task });
     for (const receipt of owner.requests.receipts()) {
-      if (receipt.state !== "waiting" || !this.requesters.names(receipt.request, task)) continue;
+      if (
+        !owner.requests.canCancel(receipt.request) ||
+        !this.requesters.names(receipt.request, task)
+      )
+        continue;
       const open = this.requesters
         .tasks(receipt.request)
         .some((other) => other !== task && this.options.taskOpen?.(other) !== false);

@@ -8,6 +8,7 @@ import type {
   PlacedSecretUseAnswer,
   PlacedSecretUseInput,
 } from "@shared/workSecrets";
+import type { HostAdmission, HostReservationOutcome, LoadLine } from "../placed/loadLine";
 import {
   type SecretAskAnswer,
   type SecretAskInput,
@@ -43,7 +44,7 @@ import { type SecretBringsHome, SecretBringsThere } from "./secretBrings";
 /** How this computer reaches the home's Secrets for one task: the work requests, nothing else. */
 export type SecretUsesHome = {
   list(): Promise<SecretReference[]>;
-  use(input: PlacedSecretUseInput): Promise<PlacedSecretUseAnswer>;
+  use(input: PlacedSecretUseInput, signal?: AbortSignal): Promise<PlacedSecretUseAnswer>;
   take(request: string): Promise<PlacedSecretTakeAnswer>;
 };
 
@@ -52,6 +53,12 @@ export type SecretAsksHome = (input: PlacedSecretAskInput) => Promise<PlacedSecr
 
 export type SecretUsesThereOptions = {
   home: SecretUsesHome;
+  /** The task these uses belong to, used when admitting runs through this computer's LoadLine. */
+  taskId?: string;
+  /** This computer's heavy-run line, admitting demand-bearing runs after Secrets approval. */
+  load?: Pick<LoadLine, "checkDemand" | "reserveHost">;
+  /** Whether the home lists `secret-load-admission`; an older home refuses demand-bearing runs. */
+  takesLoadAdmission?: () => boolean;
   /** This app's own folder for the private copies each run binds, never a task's folder. */
   runsDir: string;
   /** The environment a recipient keeps its few variables from (`hostEnv`). */
@@ -92,6 +99,10 @@ export class SecretUsesThere implements SecretsCommand {
   private readonly intents = new Map<string, { digest: string; receipt: Promise<InjectAnswer> }>();
   /** The recipient each use bound here, and the run it was asked as, until the use ends. */
   private readonly running = new Map<string, PreparedRecipient>();
+  /** Active pre-launch waits (awaiting approval or queued in LoadLine), aborted on cancel or close. */
+  private readonly preLaunch = new Map<string, AbortController>();
+  /** Aborted when this task's conversation closes, releasing queued waits without killing launched runs. */
+  private readonly closed = new AbortController();
 
   /**
    * Asks the home to keep a secret for this task (docs/secrets.md, "Asking to
@@ -123,6 +134,13 @@ export class SecretUsesThere implements SecretsCommand {
     // Nothing in this process follows a use asked before it started.
     for (const receipt of options.kept?.read() ?? [])
       this.receiptsSeen.set(receipt.request, afterRestart(receipt));
+  }
+
+  /** Ends every queued pre-launch wait for this task without disturbing already-launched programs. */
+  close(): void {
+    this.closed.abort();
+    for (const controller of this.preLaunch.values()) controller.abort();
+    this.preLaunch.clear();
   }
 
   /**
@@ -216,6 +234,8 @@ export class SecretUsesThere implements SecretsCommand {
     if (!validInjection({ ...copied, id: "check", reason: "Check before asking" }))
       throw new Error("Invalid check request.");
     if (!copied.cwd) return { problem: "folder" };
+    if (copied.demand !== undefined && (!this.options.takesLoadAdmission?.() || !this.options.load))
+      return { problem: "unavailable" };
     const runDir = join(this.options.runsDir, `check-${randomUUID()}`);
     try {
       const recipient = await this.bind(copied, runDir);
@@ -230,6 +250,13 @@ export class SecretUsesThere implements SecretsCommand {
       if (!("check" in answer)) return { problem: "unavailable" };
       if ("problem" in answer.check) return { problem: answer.check.problem };
       const copies = answer.check.inPlace ? [] : copiedSlots(facts);
+      const loadCheck =
+        copied.demand !== undefined && this.options.load
+          ? {
+              demand: copied.demand,
+              load: this.options.load.checkDemand(this.options.taskId ?? "app", copied.demand),
+            }
+          : {};
       return {
         decision: answer.check.decision,
         ...(answer.check.allowedBy ? { allowedBy: answer.check.allowedBy } : {}),
@@ -249,6 +276,7 @@ export class SecretUsesThere implements SecretsCommand {
         copies.some((slot) => slot === "script" || slot === "files")
           ? { firstInPlace: true as const }
           : {}),
+        ...loadCheck,
       };
     } catch {
       // An answer's text may name what it could not reach; none crosses here.
@@ -296,6 +324,7 @@ export class SecretUsesThere implements SecretsCommand {
   }
 
   async cancel(request: string): Promise<UseReceipt | undefined> {
+    this.preLaunch.get(request)?.abort();
     const answer = await this.options.home.use({ op: "cancel", request });
     return this.seen("receipt" in answer ? answer.receipt : null);
   }
@@ -306,6 +335,16 @@ export class SecretUsesThere implements SecretsCommand {
 
   private async askHome(input: Injection): Promise<InjectAnswer> {
     if (!input.cwd) return { request: input.id, state: "unavailable" };
+    if (input.demand !== undefined) {
+      if (!this.options.takesLoadAdmission?.() || !this.options.load)
+        return { request: input.id, state: "unavailable" };
+      const checked = this.options.load.checkDemand(this.options.taskId ?? input.id, input.demand);
+      if (
+        !checked.admit &&
+        (checked.status === "exceeds-computer" || checked.status === "unavailable")
+      )
+        return { request: input.id, state: "unavailable" };
+    }
     const runDir = join(this.options.runsDir, randomUUID());
     const recipient = await this.bind(input, runDir).catch(() => undefined);
     if (!recipient || "refused" in recipient) {
@@ -341,7 +380,7 @@ export class SecretUsesThere implements SecretsCommand {
       await recipient.dispose().catch(() => undefined);
     }
     this.running.set(receipt.request, bound);
-    void this.follow(receipt.request, bound, inPlace ? undefined : input);
+    void this.follow(receipt.request, bound, inPlace ? undefined : input, receipt.state);
     return !inPlace && runsFromPrivateCopy(recipient.facts)
       ? { ...receipt, privateCopy: true, ...told }
       : { ...receipt, ...told };
@@ -369,6 +408,7 @@ export class SecretUsesThere implements SecretsCommand {
         cwd: input.cwd ?? "",
         env: input.env,
         commands: this.options.commandFolders ?? [],
+        ...(input.demand ? { demand: input.demand } : {}),
       },
       runDir,
       this.options.environment().PATH ?? "",
@@ -398,7 +438,13 @@ export class SecretUsesThere implements SecretsCommand {
     request: string,
     asked: PreparedRecipient,
     input: Injection | undefined,
+    initialState: UseReceipt["state"],
   ): Promise<void> {
+    const demand = asked.facts.demand;
+    if (demand !== undefined) {
+      await this.followWithLoad(request, asked, input, initialState, demand);
+      return;
+    }
     let recipient = asked;
     try {
       const taken = await this.options.home.take(request);
@@ -450,6 +496,188 @@ export class SecretUsesThere implements SecretsCommand {
     }
   }
 
+  /**
+   * Demand-bearing placed run (`secret-load-admission`): waits for Secrets
+   * approval without reserving LoadLine, queues in this computer's LoadLine
+   * while watching Home for cancellation/invalidation, rechecks locally on
+   * admission, takes values once, and accounts for the spawned process group
+   * or Windows job until exit.
+   */
+  private async followWithLoad(
+    request: string,
+    asked: PreparedRecipient,
+    input: Injection | undefined,
+    initialState: UseReceipt["state"],
+    demand: NonNullable<RecipientFacts["demand"]>,
+  ): Promise<void> {
+    let recipient = asked;
+    const load = this.options.load;
+    if (!load) {
+      try {
+        await this.end(request, { outcome: "undeliverable" }).catch(() => undefined);
+      } finally {
+        this.running.delete(request);
+        await recipient.dispose().catch(() => undefined);
+        await this.status(request).catch(() => undefined);
+      }
+      return;
+    }
+    const preLaunch = new AbortController();
+    this.preLaunch.set(request, preLaunch);
+    const onClose = () => preLaunch.abort();
+    if (this.closed.signal.aborted) preLaunch.abort();
+    else this.closed.signal.addEventListener("abort", onClose, { once: true });
+
+    let admission: HostAdmission | undefined;
+    let attached = false;
+    try {
+      if (initialState === "waiting") {
+        const waited = await this.options.home.use(
+          { op: "await-approval", request },
+          preLaunch.signal,
+        );
+        if ("receipt" in waited) {
+          if (waited.receipt) this.seen(waited.receipt);
+          return;
+        }
+        if (!("approved" in waited)) return;
+      }
+
+      if (preLaunch.signal.aborted) {
+        await this.end(request, { outcome: "cancelled" }).catch(() => undefined);
+        return;
+      }
+
+      const waitController = new AbortController();
+      const endWatchController = new AbortController();
+      const abortWait = () => waitController.abort();
+      preLaunch.signal.addEventListener("abort", abortWait, { once: true });
+
+      let homeEnded: UseReceipt | null | undefined;
+      void this.options.home
+        .use({ op: "await-end", request }, endWatchController.signal)
+        .then((answer) => {
+          if ("receipt" in answer) {
+            homeEnded = answer.receipt;
+            if (answer.receipt) this.seen(answer.receipt);
+          }
+          waitController.abort();
+        })
+        .catch(() => undefined);
+
+      let reserved: HostReservationOutcome;
+      try {
+        reserved = await load.reserveHost(
+          this.options.taskId ?? request,
+          demand,
+          waitController.signal,
+        );
+      } finally {
+        preLaunch.signal.removeEventListener("abort", abortWait);
+        endWatchController.abort();
+      }
+
+      if (!reserved.admitted) {
+        if (homeEnded !== undefined) return;
+        const outcome =
+          reserved.reason === "cancelled" || reserved.reason === "moving"
+            ? "cancelled"
+            : "undeliverable";
+        await this.end(request, { outcome }).catch(() => undefined);
+        return;
+      }
+      admission = reserved.admission;
+
+      if (preLaunch.signal.aborted) {
+        // i18n-exempt: internal load-line release reason, never shown to the user
+        admission.release("cancelled before take", "cancelled");
+        admission = undefined;
+        await this.end(request, { outcome: "cancelled" }).catch(() => undefined);
+        return;
+      }
+
+      const stillBound = await recipient.check().catch(() => false);
+      if (!stillBound) {
+        // i18n-exempt: internal load-line release reason, never shown to the user
+        admission.release("changed before take", "left");
+        admission = undefined;
+        await this.end(request, { outcome: "changed" }).catch(() => undefined);
+        return;
+      }
+
+      const taken = await this.options.home.take(request);
+      if ("state" in taken) {
+        // i18n-exempt: internal load-line release reason, never shown to the user
+        admission.release("not taken", "left");
+        admission = undefined;
+        if (taken.state === "taken") await this.end(request, { outcome: "lost" });
+        else this.seen({ request, state: taken.state });
+        return;
+      }
+
+      this.preLaunch.delete(request);
+
+      if (taken.inPlace && input) {
+        recipient = await this.bindInPlace(input, asked.facts);
+        this.running.set(request, recipient);
+        await asked.dispose().catch(() => undefined);
+      }
+
+      const values = Object.fromEntries(
+        Object.entries(taken.values).map(([name, value]) => [name, Buffer.from(value, "base64")]),
+      );
+      this.seen({ request, state: "executing" });
+      let ended: Ended;
+      try {
+        const result: LaunchResult = await recipient.launch(
+          values,
+          this.options.environment(),
+          () => true,
+          undefined,
+          {
+            ownGroup: true,
+            onSpawn: (pid) => {
+              attached = true;
+              void admission?.attach(pid);
+            },
+            onExit: () => {
+              admission?.exited();
+            },
+          },
+        );
+        ended = result === "changed" || result === "undeliverable" ? { outcome: result } : result;
+        if ("filesRemoved" in ended && !this.options.takesFilesRemoved?.()) {
+          const { filesRemoved: _filesRemoved, ...older } = ended;
+          ended = older;
+        }
+        if (!this.options.takesFailure?.()) ended = withoutReason(ended);
+      } catch {
+        ended = { outcome: "failed" };
+      } finally {
+        for (const value of Object.values(values)) value.fill(0);
+      }
+      await this.end(request, ended);
+    } catch {
+      if (preLaunch.signal.aborted && !attached) {
+        await this.end(request, { outcome: "cancelled" }).catch(() => undefined);
+      } else {
+        // i18n-exempt: a log line, never shown
+        this.options.log?.("a Secrets use's values did not arrive from the home");
+      }
+    } finally {
+      this.closed.signal.removeEventListener("abort", onClose);
+      this.preLaunch.delete(request);
+      if (admission && !attached) {
+        // i18n-exempt: internal load-line release reason, never shown to the user
+        admission.release("pre-launch failure", "left");
+      }
+      this.running.delete(request);
+      await recipient.dispose().catch(() => undefined);
+      if (recipient !== asked) await asked.dispose().catch(() => undefined);
+      await this.status(request).catch(() => undefined);
+    }
+  }
+
   private async end(request: string, result: Ended): Promise<void> {
     await this.options.home.use({ op: "ended", request, result });
   }
@@ -461,6 +689,7 @@ export class SecretUsesThere implements SecretsCommand {
         cwd: input.cwd ?? "",
         env: input.env,
         commands: this.options.commandFolders ?? [],
+        ...(input.demand ? { demand: input.demand } : {}),
       },
       runDir,
       this.options.environment().PATH ?? "",

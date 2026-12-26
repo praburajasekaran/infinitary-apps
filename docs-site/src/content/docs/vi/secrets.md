@@ -92,6 +92,7 @@ Thẻ cho biết chính xác cái gì sẽ nhận được bí mật:
 
 - **Bí mật**: từng bí mật, và tên mà chương trình nhận nó.
 - **Chạy**: lệnh chính xác.
+- **Tài nguyên**: số bộ xử lý và bộ nhớ mà lần chạy đã khai báo, khi một lần chạy nặng yêu cầu chúng.
 - **Lý do của thủy thủ**: lý do của thủy thủ, bằng lời của chính nó.
 
 **Mọi thứ đã được kiểm tra** liệt kê những gì Infinitary đã kiểm tra về chương trình, và những gì nó không thể kiểm tra.
@@ -116,6 +117,7 @@ Khi lý do của thủy thủ nêu một bài thử, như thử một cuộc g�
 Việc cho phép không bao giờ duyệt điều gì khác, như triển khai hay gửi đi một thứ gì đó.
 Thủy thủ được báo khi chương trình của nó bắt đầu, để nó tiếp tục công việc, và được báo lần chạy có hoàn tất hay không, không bao giờ được biết chương trình đã in ra gì.
 Một yêu cầu chờ bạn chừng nào tác vụ của nó còn mở, nên bạn có thể trả lời sau nhiều giờ.
+Nếu một lần chạy nặng đã khai báo bộ xử lý và bộ nhớ, sau khi bạn cho phép, nó sẽ chờ đến lượt trong hàng đợi chạy nặng của máy tính đó trước khi nhận bất kỳ bí mật nào.
 Nếu trong lúc đó có bất cứ thứ gì nó sẽ dùng đã thay đổi, chẳng hạn chương trình hay bí mật, Infinitary không chạy gì cả và thủy thủ sẽ hỏi lại.
 Một thủy thủ hỏi lại cùng một chương trình với cùng các bí mật sẽ cập nhật lần chạy đang chờ của nó thay vì thêm lần chạy mới.
 Nếu Infinitary đóng trong khi một yêu cầu đang chờ hoặc chương trình của nó đang chạy, thủy thủ sẽ được báo kết quả khi Infinitary mở lại.

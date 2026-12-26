@@ -19,7 +19,16 @@ The launcher starts its waiting child in a native process group before asking, a
 Bash's job control moves that child into its group from both sides of the fork, and on macOS the child's side can lose the race and print `child setpgid (N to N): Operation not permitted` though the group was made (INF-10643).
 So the child forks with its error output on `/dev/null` and the caller's on the first descriptor the caller left closed, and takes it back before it prints anything; the program gets the caller's descriptors as they were.
 The caller's program and arguments stay in that shell, never crossing the task channel.
-The wrapper cannot run inside a protected run with a secret (`docs/secrets.md`, "The crew's pre-check"): such a run starts outside the task's shell, so the wrapper finds no channel, and the crew's check refuses it as `task-command`; a heavy run that needs a secret runs without the wrapper.
+The wrapper cannot run inside a protected run with a secret (`docs/secrets.md`,
+"The crew's pre-check"):
+such a run starts outside the task's shell,
+so the wrapper finds no channel,
+and the crew's check refuses it as `task-command`;
+instead,
+a heavy run that needs a secret declares `--processors` and `--memory-mib` directly on `infinitary-secrets-axi check` and `inject`,
+and the executing computer admits it through `LoadLine` after Secrets approval ("Host-side admission";
+`docs/secrets.md`,
+"Heavy-run admission").
 After fresh admission the group leader becomes a small native supervisor, which creates the payload once in the same group with inherited input, output, error, environment, arguments and working directory.
 The supervisor forwards termination and interrupt signals, waits for the payload and returns its exit status; it never stops a payload for load or a missing receipt.
 It exports the inherited hold before payload creation; verified nesting execs in that same group without creating another supervisor or changing its startup charge.
@@ -896,6 +905,36 @@ The home reads standing overrides through `TaskService.passingOverridesForComput
 Closed tasks remain eligible because a declared process group can survive its task closing; `overridePasses` retains the recorded hold and version scope.
 Every computer that takes work runs the home's contract major, so the home asks each one for its load and grants it the load capability, except an older one whose switch reads off ("When the scheduler is off").
 The iPhone and iPad app retains its existing surface and ignores these optional facts.
+
+### Host-side admission
+
+`LoadLine` also exposes a Secrets-unaware host admission seam for callers the app launches itself, such as demand-bearing Secrets runs (`docs/secrets.md`, "Heavy-run admission").
+`checkDemand(taskId, demand)` is pure and read-only:
+it reports `ready`,
+`would-wait` (`line`,
+`capacity` or `disk`),
+`pressure`,
+`readings-unavailable`,
+`exceeds-computer`,
+`moving` or `unavailable` against the same capacity,
+pressure,
+disk-floor,
+moving-task,
+scheduler-off and override rules without mutating line state or `holds.json`.
+`reserveHost(taskId, demand, signal?)` queues an in-memory `HostReservation` that participates in admission order,
+task holdings,
+priorities,
+passing windows,
+overrides,
+scheduler-off admission,
+snapshots and `cancel` without writing to `holds.json` while waiting or before spawn,
+so a crash before launch leaves no phantom hold.
+When admitted,
+the reservation reserves its CPU and memory in memory immediately and returns a `HostAdmission` handle:
+`attach(pid)` binds the spawned POSIX process group (`pgid === pid`) or Windows job (`windowsJobs.lead`) into a persisted `Held` in `holds.json` and `ProcessRoots`,
+`exited()` marks the direct child's exit and triggers immediate re-observation for surviving descendants,
+and `release(why, ending?)` frees unattached capacity when a run is cancelled,
+fails post-admission revalidation or is refused by the operating system before spawn.
 
 ## Checks
 

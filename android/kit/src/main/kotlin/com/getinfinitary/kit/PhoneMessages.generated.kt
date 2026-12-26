@@ -5912,6 +5912,7 @@ object PhoneMessages {
     fun `secretsApprovalReason`(): String = PhoneWords.format("secretsApprovalReason", listOf())
     fun `secretsApprovalReasonCrewmate`(): String = PhoneWords.format("secretsApprovalReasonCrewmate", listOf())
     fun `secretsApprovalRequest`(): String = PhoneWords.format("secretsApprovalRequest", listOf())
+    fun `secretsApprovalResources`(): String = PhoneWords.format("secretsApprovalResources", listOf())
     fun `secretsApprovalRuns`(): String = PhoneWords.format("secretsApprovalRuns", listOf())
     fun `secretsApprovalSecret`(): String = PhoneWords.format("secretsApprovalSecret", listOf())
     fun `secretsApprovalSecrets`(): String = PhoneWords.format("secretsApprovalSecrets", listOf())

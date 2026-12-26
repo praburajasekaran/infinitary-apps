@@ -6374,6 +6374,7 @@
     <string name="secretsApprovalReason">理由</string>
     <string name="secretsApprovalReasonCrewmate">乗組員の理由</string>
     <string name="secretsApprovalRequest">リクエスト</string>
+    <string name="secretsApprovalResources">リソース</string>
     <string name="secretsApprovalRuns">実行</string>
     <string name="secretsApprovalSecret">シークレット</string>
     <string name="secretsApprovalSecrets">シークレット</string>

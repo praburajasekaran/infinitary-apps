@@ -1,7 +1,8 @@
 import { generateKeyPairSync, sign } from "node:crypto";
-import { readFile, realpath, writeFile } from "node:fs/promises";
+import { readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Card } from "@shared/cards";
+import type { LoadDemand } from "@shared/load";
 import {
   SECRET_APPROVAL_CARD_WORDS,
   SECRET_DEVICE_WORDS,
@@ -13,10 +14,12 @@ import { disposableCustody } from "../../../tests/helpers/disposableCustody";
 import { earlierAllow } from "../../../tests/helpers/earlierDecision";
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { SecretUsesThere } from "../helper/secretUses";
+import type { HostAdmission, HostReservationOutcome, LoadDemandCheck } from "../placed/loadLine";
 import { decisionMessage } from "./approvals";
 import { ProtectedSecrets } from "./protected";
-import type { EndedUseReceipt } from "./requests";
+import type { EndedUseReceipt, UseComputer } from "./requests";
 import { SecretsSettings } from "./settings";
+import { SecretVault } from "./vault";
 
 // Intent: INF-4207 piece 6, "Secrets from any computer": a crewmate on a
 // computer that runs work asks for a use of a secret, Secrets on the home
@@ -394,4 +397,423 @@ describe("Secrets used from a computer that runs work", () => {
       (await h.settings.view()).history.filter((one) => one.request === asked.request),
     ).toHaveLength(1);
   });
+});
+
+const DEMAND: LoadDemand = { cpu: 2, memoryBytes: 512 * 1024 * 1024 };
+
+/** Controlled work-computer LoadLine stand-in that records every check, reservation, attach, exit, and release. */
+function controlledLoad(checkResult: LoadDemandCheck = { admit: true, status: "ready" }) {
+  const reservations: {
+    taskId: string;
+    demand: LoadDemand;
+    signal?: AbortSignal;
+    admit: () => void;
+    refuse: (reason: "cancelled" | "moving" | "exceeds-computer" | "unavailable") => void;
+    settled: boolean;
+    attachedPids: number[];
+    exitedCount: number;
+    released: { why: string; ending?: "cancelled" | "left" }[];
+  }[] = [];
+  const load = {
+    checkDemand: vi.fn((_taskId: string, _demand: LoadDemand): LoadDemandCheck => checkResult),
+    reserveHost: vi.fn(
+      (taskId: string, demand: LoadDemand, signal?: AbortSignal): Promise<HostReservationOutcome> =>
+        new Promise((resolve) => {
+          const entry = {
+            taskId,
+            demand,
+            ...(signal ? { signal } : {}),
+            settled: false,
+            attachedPids: [] as number[],
+            exitedCount: 0,
+            released: [] as { why: string; ending?: "cancelled" | "left" }[],
+            admit: () => {
+              if (entry.settled) return;
+              entry.settled = true;
+              const admission: HostAdmission = {
+                id: `hold-${reservations.length}`,
+                attach: async (pid) => {
+                  entry.attachedPids.push(pid);
+                },
+                exited: () => {
+                  entry.exitedCount += 1;
+                },
+                release: (why, ending) => {
+                  entry.released.push({ why, ...(ending ? { ending } : {}) });
+                },
+              };
+              resolve({ admitted: true, admission });
+            },
+            refuse: (reason: "cancelled" | "moving" | "exceeds-computer" | "unavailable") => {
+              if (entry.settled) return;
+              entry.settled = true;
+              resolve({ admitted: false, reason });
+            },
+          };
+          reservations.push(entry);
+          if (signal?.aborted) {
+            entry.refuse("cancelled");
+            return;
+          }
+          signal?.addEventListener("abort", () => entry.refuse("cancelled"), { once: true });
+        }),
+    ),
+  };
+  return { load, reservations };
+}
+
+function homeWithCustodySpy() {
+  const custody = disposableCustody();
+  const vaultOpen = vi.spyOn(SecretVault.prototype, "open");
+  const dir = scratchDir("secrets-elsewhere-load-home-");
+  const cards: Raised[] = [];
+  const ended: { task: string; receipt: EndedUseReceipt }[] = [];
+  const settings = new SecretsSettings({
+    open: (initialize) =>
+      ProtectedSecrets.open({
+        dir,
+        custody,
+        initialize,
+        environment: () => ({}),
+        authentication: { available: async () => true, confirm: async () => true },
+      }),
+    raise: (card) => {
+      cards.push(card);
+    },
+    withdraw: () => {},
+    settled: (task, receipt) => {
+      ended.push({ task, receipt });
+    },
+    changed: () => {},
+    taskTitle: () => "Deploy the site",
+  });
+  const click = async (label: string, card = cards.at(-1)) => {
+    const effect = card?.actions.find((action) => action.label === label)?.effect;
+    if (effect?.kind !== "host" || effect.op !== "secrets-decision" || !effect.arg)
+      throw new Error(`No trusted action with label "${label}".`);
+    await settings.decide(effect.arg);
+  };
+  const journalKinds = async () => {
+    const raw = await readFile(join(dir, "history.jsonl"), "utf8").catch(() => "");
+    return raw
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const parsed = JSON.parse(line) as { kind?: string; entry?: { kind?: string } };
+        return parsed.entry?.kind ?? parsed.kind ?? "";
+      });
+  };
+  return {
+    settings,
+    cards,
+    ended,
+    click,
+    journalKinds,
+    vaultReads: () => vaultOpen.mock.calls.length,
+  };
+}
+
+function workComputerWithLoad(
+  settings: SecretsSettings,
+  computer: UseComputer,
+  options: {
+    load?: ReturnType<typeof controlledLoad>["load"];
+    takesLoadAdmission?: boolean;
+    takesCheckedAgain?: boolean;
+  },
+) {
+  const context = { task: TASK, computer };
+  let calls = 0;
+  const ops: string[] = [];
+  const runsDir = scratchDir("secrets-elsewhere-load-runs-");
+  const there = new SecretUsesThere({
+    taskId: TASK,
+    ...(options.load ? { load: options.load } : {}),
+    takesLoadAdmission: () => options.takesLoadAdmission ?? true,
+    takesCheckedAgain: () => options.takesCheckedAgain ?? true,
+    home: {
+      list: async () => [],
+      use: (input, signal) => {
+        ops.push(input.op);
+        const call = settings.elsewhere(context, structuredClone(input));
+        if (!signal) return call;
+        if (signal.aborted) return Promise.reject(new Error("aborted"));
+        return new Promise((resolve, reject) => {
+          const onAbort = () => reject(new Error("aborted"));
+          signal.addEventListener("abort", onAbort, { once: true });
+          call.then(
+            (value) => {
+              signal.removeEventListener("abort", onAbort);
+              resolve(value);
+            },
+            (err) => {
+              signal.removeEventListener("abort", onAbort);
+              reject(err);
+            },
+          );
+        });
+      },
+      take: (request) => {
+        ops.push("take");
+        calls += 1;
+        return settings.take(context, request, `take-${calls}`);
+      },
+    },
+    runsDir,
+    environment: () => ({ PATH: "/usr/bin:/bin" }),
+  });
+  return { there, ops, runsDir };
+}
+
+describe("placed Secrets with secret-load-admission", () => {
+  const ADMIT_MAC: UseComputer = { ...BUILD_MAC, inPlace: true, loadAdmission: true };
+
+  it(
+    "queues on the work computer's LoadLine after approval with Home vault closed and accounts for the process group",
+    BUDGET,
+    async () => {
+      const h = homeWithCustodySpy();
+      await h.settings.put(INPUT);
+      const vaultReadsBefore = h.vaultReads();
+      const ctrl = controlledLoad({ admit: true, status: "ready" });
+      const { there, ops } = workComputerWithLoad(h.settings, ADMIT_MAC, { load: ctrl.load });
+
+      const cwd = await realpath(scratchDir("secrets-elsewhere-load-task-"));
+      const out = join(cwd, "out.txt");
+      const script = join(cwd, "run.sh");
+      await writeFile(
+        script,
+        `pgid=$(ps -o pgid= -p $$ | tr -d ' ')\nprintf '%s %s %s\\n' "$DEPLOY_TOKEN" "$$" "$pgid" > '${out}'\n`,
+      );
+      const input = {
+        id: "placed-load-1",
+        reason: "Run heavy deploy",
+        cwd,
+        argv: ["/bin/sh", script],
+        env: { DEPLOY_TOKEN: INPUT.ref },
+        demand: DEMAND,
+      };
+
+      // Non-reserving check reports demand + load without touching reserveHost.
+      const checked = await there.check({
+        cwd: input.cwd,
+        argv: input.argv,
+        env: input.env,
+        demand: DEMAND,
+      });
+      expect(checked).toMatchObject({
+        decision: "ask",
+        demand: DEMAND,
+        load: { admit: true, status: "ready" },
+      });
+      expect(ctrl.load.reserveHost).not.toHaveBeenCalled();
+
+      // Inject raises card; zero LoadLine reservation while waiting for approval.
+      const asked = await there.inject(input);
+      expect(asked.state).toBe("waiting");
+      expect(ctrl.reservations).toHaveLength(0);
+
+      // Approve on Home: Work computer enters LoadLine queue; Home vault stays closed and consumed is unwritten.
+      await h.click(SECRETS_WORDS.once);
+      await vi.waitFor(() => expect(ctrl.reservations).toHaveLength(1));
+      expect(ctrl.reservations[0]?.taskId).toBe(TASK);
+      expect(ctrl.reservations[0]?.demand).toEqual(DEMAND);
+      expect(await h.journalKinds()).not.toContain("consumed");
+      expect(h.vaultReads()).toBe(vaultReadsBefore);
+      expect(ops).not.toContain("take");
+
+      // Admit on Work computer: takes values, spawns in own process group (pgid === pid), attaches & exits.
+      ctrl.reservations[0]?.admit();
+      await vi.waitFor(() => expect(h.ended).toHaveLength(1));
+      expect(h.ended[0]).toMatchObject({
+        task: TASK,
+        receipt: { request: asked.request, state: "completed", exitCode: 0 },
+      });
+      expect(await h.journalKinds()).toContain("consumed");
+      expect(ctrl.reservations[0]?.attachedPids).toHaveLength(1);
+      expect(ctrl.reservations[0]?.exitedCount).toBe(1);
+      expect(ctrl.reservations[0]?.released).toEqual([]);
+      const [token, pid, pgid] = (await readFile(out, "utf8")).trim().split(" ");
+      expect(token).toBe(TOKEN);
+      expect(Number(pid)).toBe(ctrl.reservations[0]?.attachedPids[0]);
+      expect(pgid).toBe(pid);
+    },
+  );
+
+  it(
+    "preserves demand across bindInPlace when Allow for this task is clicked on the approval card",
+    BUDGET,
+    async () => {
+      const h = homeWithCustodySpy();
+      await h.settings.put(INPUT);
+      const ctrl = controlledLoad({ admit: true, status: "ready" });
+      const { there } = workComputerWithLoad(h.settings, ADMIT_MAC, { load: ctrl.load });
+
+      const cwd = await realpath(scratchDir("secrets-elsewhere-inplace-"));
+      const out = join(cwd, "out.txt");
+      const sibling = join(cwd, "sibling.txt");
+      await writeFile(sibling, "beside-script");
+      const script = join(cwd, "run.sh");
+      await writeFile(
+        script,
+        `dir=$(dirname "$0")\nprintf '%s:%s\\n' "$DEPLOY_TOKEN" "$(cat "$dir/sibling.txt")" > '${out}'\n`,
+      );
+      const asked = await there.inject({
+        id: "placed-inplace-load",
+        reason: "Run in place with demand",
+        cwd,
+        argv: ["/bin/sh", script],
+        env: { DEPLOY_TOKEN: INPUT.ref },
+        demand: DEMAND,
+      });
+      expect(asked.state).toBe("waiting");
+      await h.click(SECRETS_WORDS.task);
+      await vi.waitFor(() => expect(ctrl.reservations).toHaveLength(1));
+      ctrl.reservations[0]?.admit();
+      await vi.waitFor(() => expect(h.ended).toHaveLength(1));
+      expect(h.ended[0]?.receipt).toMatchObject({ state: "completed", exitCode: 0 });
+      expect((await readFile(out, "utf8")).trim()).toBe(`${TOKEN}:beside-script`);
+      expect(ctrl.reservations[0]?.attachedPids).toHaveLength(1);
+      expect(ctrl.reservations[0]?.exitedCount).toBe(1);
+    },
+  );
+
+  it(
+    "releases LoadLine and settles invalidated without opening vault when bound file changes before admission",
+    BUDGET,
+    async () => {
+      const h = homeWithCustodySpy();
+      await h.settings.put(INPUT);
+      const vaultReadsBefore = h.vaultReads();
+      const ctrl = controlledLoad({ admit: true, status: "ready" });
+      const { there, ops, runsDir } = workComputerWithLoad(h.settings, ADMIT_MAC, {
+        load: ctrl.load,
+      });
+
+      const cwd = await realpath(scratchDir("secrets-elsewhere-recheck-"));
+      const script = join(cwd, "run.sh");
+      await writeFile(script, "echo ok\n");
+      const asked = await there.inject({
+        id: "placed-recheck-fail",
+        reason: "Run with recheck",
+        cwd,
+        argv: ["/bin/sh", script],
+        env: { DEPLOY_TOKEN: INPUT.ref },
+        demand: DEMAND,
+      });
+      await h.click(SECRETS_WORDS.once);
+      await vi.waitFor(() => expect(ctrl.reservations).toHaveLength(1));
+
+      // Remove the bound private copy while queued in Work LoadLine so local recipient.check() fails.
+      await rm(runsDir, { recursive: true, force: true });
+      ctrl.reservations[0]?.admit();
+
+      await vi.waitFor(async () =>
+        expect(
+          (await h.settings.view()).uses.find((one) => one.request === asked.request)?.state,
+        ).toBe("invalidated"),
+      );
+      expect(ctrl.reservations[0]?.released).toHaveLength(1);
+      expect(ctrl.reservations[0]?.attachedPids).toEqual([]);
+      expect(ops).not.toContain("take");
+      expect(await h.journalKinds()).not.toContain("consumed");
+      expect(h.vaultReads()).toBe(vaultReadsBefore);
+    },
+  );
+
+  for (const mode of ["home", "work", "close", "elsewhereGone"] as const)
+    it(
+      `cancelling while queued in Work LoadLine (${mode}) releases reservation without opening vault or writing consumed`,
+      BUDGET,
+      async () => {
+        const h = homeWithCustodySpy();
+        await h.settings.put(INPUT);
+        const vaultReadsBefore = h.vaultReads();
+        const ctrl = controlledLoad({ admit: true, status: "ready" });
+        const { there } = workComputerWithLoad(h.settings, ADMIT_MAC, { load: ctrl.load });
+        const run = await program();
+
+        const asked = await there.inject({ ...run.use(`cancel-${mode}`), demand: DEMAND });
+        expect(asked.state).toBe("waiting");
+        await h.click(SECRETS_WORDS.once);
+        await vi.waitFor(() => expect(ctrl.reservations).toHaveLength(1));
+
+        if (mode === "home") {
+          const owner = await h.settings.ready();
+          await owner?.requests.cancel(asked.request);
+        } else if (mode === "work") {
+          await there.cancel(asked.request);
+        } else if (mode === "close") {
+          there.close();
+        } else {
+          h.settings.elsewhereGone({ task: TASK, computer: ADMIT_MAC.id });
+        }
+
+        await vi.waitFor(() => expect(ctrl.reservations[0]?.settled).toBe(true));
+        await vi.waitFor(async () =>
+          expect(
+            (await h.settings.view()).uses.find((one) => one.request === asked.request)?.state,
+          ).toBe("cancelled"),
+        );
+        expect(await h.journalKinds()).not.toContain("consumed");
+        expect(h.vaultReads()).toBe(vaultReadsBefore);
+        expect(await run.lines()).toEqual([]);
+      },
+    );
+
+  it(
+    "fails closed in both directions when either peer lacks secret-load-admission while undeclared runs still succeed",
+    BUDGET,
+    async () => {
+      const h = homeWithCustodySpy();
+      await h.settings.put(INPUT);
+      const ctrl = controlledLoad({ admit: true, status: "ready" });
+      const run = await program();
+      const baseUse = run.use("compat-check");
+
+      // 1. Older Home (takesLoadAdmission: false) + newer Work computer
+      const { there: olderHome } = workComputerWithLoad(h.settings, ADMIT_MAC, {
+        load: ctrl.load,
+        takesLoadAdmission: false,
+      });
+      expect(
+        await olderHome.check({
+          cwd: baseUse.cwd,
+          argv: baseUse.argv,
+          env: baseUse.env,
+          demand: DEMAND,
+        }),
+      ).toEqual({ problem: "unavailable" });
+      expect(
+        await olderHome.inject({ ...baseUse, id: "older-home-demand", demand: DEMAND }),
+      ).toEqual({ request: "older-home-demand", state: "unavailable" });
+      // Undeclared run still succeeds against older Home.
+      expect(
+        await olderHome.check({ cwd: baseUse.cwd, argv: baseUse.argv, env: baseUse.env }),
+      ).toMatchObject({ decision: "ask" });
+
+      // 2. Newer Home + older Work computer (computer.loadAdmission omitted)
+      const { there: olderWork } = workComputerWithLoad(h.settings, BUILD_MAC, {
+        load: ctrl.load,
+        takesLoadAdmission: true,
+      });
+      expect(
+        await olderWork.check({
+          cwd: baseUse.cwd,
+          argv: baseUse.argv,
+          env: baseUse.env,
+          demand: DEMAND,
+        }),
+      ).toEqual({ problem: "unavailable" });
+      expect(
+        await olderWork.inject({ ...baseUse, id: "older-work-demand", demand: DEMAND }),
+      ).toEqual({ request: "older-work-demand", state: "unavailable" });
+      // Undeclared run still succeeds against older Work computer.
+      const ok = await olderWork.inject({ ...baseUse, id: "older-work-plain" });
+      expect(ok.state).toBe("waiting");
+      await h.click(SECRETS_WORDS.once);
+      await vi.waitFor(() => expect(h.ended).toHaveLength(1));
+      expect(h.ended[0]?.receipt).toMatchObject({ state: "completed", exitCode: 0 });
+    },
+  );
 });

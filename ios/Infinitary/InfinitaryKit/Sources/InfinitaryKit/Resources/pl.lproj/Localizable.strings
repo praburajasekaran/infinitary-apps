@@ -5675,6 +5675,7 @@
 "secretsApprovalReason" = "Powód";
 "secretsApprovalReasonCrewmate" = "Powód członka załogi";
 "secretsApprovalRequest" = "Prośba";
+"secretsApprovalResources" = "Zasoby";
 "secretsApprovalRuns" = "Uruchamia";
 "secretsApprovalSecret" = "Sekret";
 "secretsApprovalSecrets" = "Sekrety";

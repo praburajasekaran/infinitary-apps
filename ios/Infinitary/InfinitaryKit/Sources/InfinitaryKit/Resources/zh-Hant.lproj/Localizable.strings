@@ -5675,6 +5675,7 @@
 "secretsApprovalReason" = "理由";
 "secretsApprovalReasonCrewmate" = "船員的理由";
 "secretsApprovalRequest" = "請求";
+"secretsApprovalResources" = "資源";
 "secretsApprovalRuns" = "執行";
 "secretsApprovalSecret" = "機密";
 "secretsApprovalSecrets" = "機密";

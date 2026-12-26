@@ -1,3 +1,4 @@
+import { type LoadDemand, loadDemandSchema } from "@shared/load";
 import { AxiError } from "axi-sdk-js";
 import type { SecretAskAnswer, SecretAskStatus } from "../secrets/asks";
 import { type SecretAskInput, secretAskHowProblem, validSecretAsk } from "../secrets/asks";
@@ -100,6 +101,24 @@ function mapping(raw: string): Record<string, string> {
   return parsed as Record<string, string>;
 }
 
+/** Optional paired --processors and --memory-mib flags; partial or invalid declarations fail closed. */
+function parseDemand(flags: Record<string, string | boolean | string[]>): LoadDemand | undefined {
+  const rawCpu = flags["--processors"];
+  const rawMemory = flags["--memory-mib"];
+  if (rawCpu === undefined && rawMemory === undefined) return undefined;
+  if (typeof rawCpu !== "string" || typeof rawMemory !== "string") invalid();
+  if (rawCpu.trim().length === 0 || rawMemory.trim().length === 0) invalid();
+  const cpu = Number(rawCpu);
+  const memoryMiB = Number(rawMemory);
+  if (!Number.isFinite(cpu) || !Number.isFinite(memoryMiB)) invalid();
+  const parsed = loadDemandSchema.strict().safeParse({
+    cpu,
+    memoryBytes: memoryMiB * 1024 ** 2,
+  });
+  if (!parsed.success) invalid();
+  return parsed.data;
+}
+
 const COMMANDS: Record<string, AxiCommand<SecretsConnection>> = {
   list: {
     usage: "list",
@@ -118,10 +137,11 @@ const COMMANDS: Record<string, AxiCommand<SecretsConnection>> = {
     },
   },
   check: {
-    usage: "check --env '<JSON references>' -- <program> [args...]",
+    usage:
+      "check --env '<JSON references>' [--processors <count> --memory-mib <MiB>] -- <program> [args...]",
     description:
-      "Check one exact program operation before asking: the same checks inject makes. Asks no one, records nothing and runs nothing.",
-    flags: { "--env": "value" },
+      "Check one exact program operation before asking: the same checks inject makes. Optional paired --processors and --memory-mib check host heavy-run admission without reserving room. Asks no one, records nothing and runs nothing.",
+    flags: { "--env": "value", "--processors": "value", "--memory-mib": "value" },
     parse: { programAfterDash: true },
     run: async (args, connection) => {
       let env: unknown;
@@ -130,16 +150,28 @@ const COMMANDS: Record<string, AxiCommand<SecretsConnection>> = {
       } catch {
         invalid();
       }
-      const input = { env, argv: args.positional } as Injection;
+      const demand = parseDemand(args.flags);
+      const input = {
+        env,
+        argv: args.positional,
+        ...(demand ? { demand } : {}),
+      } as Injection;
       if (!validInjection({ ...input, id: "check", reason: "Check before asking" })) invalid();
       return call(connection, "check", "secrets.check", input);
     },
   },
   inject: {
-    usage: "inject --env '<JSON references>' --reason '<why>' --id <intent> -- <program> [args...]",
+    usage:
+      "inject --env '<JSON references>' --reason '<why>' --id <intent> [--processors <count> --memory-mib <MiB>] -- <program> [args...]",
     description:
-      "Request one exact program operation. Values go only to the approved recipient, not this shell. Approval is separate. --reason is what the captain reads on the card: for a check, name it, what it may cost and that its yes lasts for the rest of the task.",
-    flags: { "--env": "value", "--reason": "value", "--id": "value" },
+      "Request one exact program operation. Values go only to the approved recipient, not this shell. Approval is separate. Optional paired --processors and --memory-mib admit the run through the host heavy-run line after approval and before launch. --reason is what the captain reads on the card: for a check, name it, what it may cost and that its yes lasts for the rest of the task.",
+    flags: {
+      "--env": "value",
+      "--reason": "value",
+      "--id": "value",
+      "--processors": "value",
+      "--memory-mib": "value",
+    },
     parse: { programAfterDash: true },
     run: async (args, connection) => {
       let env: unknown;
@@ -148,11 +180,13 @@ const COMMANDS: Record<string, AxiCommand<SecretsConnection>> = {
       } catch {
         invalid();
       }
+      const demand = parseDemand(args.flags);
       const input = {
         id: args.flags["--id"],
         reason: args.flags["--reason"],
         env,
         argv: args.positional,
+        ...(demand ? { demand } : {}),
       } as Injection;
       if (!validInjection(input)) invalid();
       return call(connection, "inject", "secrets.inject", input);

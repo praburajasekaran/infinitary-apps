@@ -424,7 +424,12 @@ export async function startConversations(options: {
   host = new SessionHost({
     tasks,
     copies,
-    ...(options.load ? { stayBegan: options.load.beganStay.bind(options.load) } : {}),
+    ...(options.load
+      ? {
+          load: options.load,
+          stayBegan: options.load.beganStay.bind(options.load),
+        }
+      : {}),
     commitName: async (cwd, taskId) =>
       sessionCommitName(
         cwd,

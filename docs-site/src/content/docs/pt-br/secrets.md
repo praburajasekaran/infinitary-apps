@@ -92,6 +92,7 @@ O cartão diz exatamente o que o receberia:
 
 - **Segredo**: cada segredo, e o nome com que o programa o recebe.
 - **Executa**: o comando exato.
+- **Recursos**: os processadores e a memória que a execução declarou, quando uma execução pesada pede por eles.
 - **Motivo do tripulante**: o motivo do tripulante, com as próprias palavras.
 
 **Tudo o que foi verificado** lista o que o Infinitary verificou sobre o programa, e o que não conseguiu verificar.
@@ -116,6 +117,7 @@ Quando o motivo do tripulante cita um teste, como experimentar uma chamada de vo
 Permitir nunca aprova nada além disso, como implantar ou enviar algo.
 O tripulante fica sabendo quando o programa começa, para seguir trabalhando, e se a execução terminou, nunca o que ela imprimiu.
 Um pedido espera por você enquanto a tarefa dele estiver aberta, então você pode respondê-lo horas depois.
+Se uma execução pesada declarou seus processadores e memória, ela espera a vez na fila de execuções pesadas desse computador depois que você permite, antes de receber qualquer segredo.
 Se algo que ele usaria mudou nesse meio-tempo, como o programa ou o segredo, o Infinitary não executa nada e o tripulante pergunta de novo.
 Um tripulante que pede de novo o mesmo programa com os mesmos segredos atualiza a execução que aguarda em vez de adicionar outra.
 Se o Infinitary fechar enquanto um pedido aguarda ou o programa dele roda, o tripulante fica sabendo como terminou quando o Infinitary abrir de novo.

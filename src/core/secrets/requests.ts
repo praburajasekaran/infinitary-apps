@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import { type LoadDemand, loadDemandSchema } from "@shared/load";
 import type { SecretUseFailure } from "@shared/secretUseFailure";
+import type { LoadDemandCheck } from "../placed/loadLine";
 import type { SecretAskAnswer, SecretAskInput, SecretAskStatus } from "./asks";
 import { type BrokeredUse, brokerInputDigest, validBrokeredUse } from "./brokers";
 import {
@@ -19,6 +21,8 @@ export type Injection = {
   argv: string[];
   /** The folder relative arguments resolve from: context the backend binds, never authority. */
   cwd?: string;
+  /** Optional host-side LoadLine resource demand admitted after Secrets approval and before launch. */
+  demand?: LoadDemand;
 };
 export type UseState =
   | "waiting"
@@ -66,7 +70,7 @@ export type UseFailure = SecretUseFailure;
 export type InjectAnswer = UseReceipt & { privateCopy?: true; allowedBy?: "setting" };
 
 /** What the crew's pre-check reads: an injection's run, before it is asked with a reason. */
-export type UseCheckInput = Pick<Injection, "argv" | "env" | "cwd">;
+export type UseCheckInput = Pick<Injection, "argv" | "env" | "cwd" | "demand">;
 /**
  * Which check a run failed, as a typed fact (docs/secrets.md, "The crew's
  * pre-check"): a named secret the crew cannot use, the working folder, a
@@ -113,6 +117,8 @@ export type UseCheck =
       privateCopy?: true;
       copies?: CopiedSlot[];
       firstInPlace?: true;
+      demand?: LoadDemand;
+      load?: LoadDemandCheck;
     };
 /**
  * A computer that runs work, where a use's program runs instead of here
@@ -124,7 +130,7 @@ export type UseCheck =
  * change keeps today's card. The work route sets it from that computer's
  * listed changes, never from the request.
  */
-export type UseComputer = { id: string; label: string; inPlace?: true };
+export type UseComputer = { id: string; label: string; inPlace?: true; loadAdmission?: true };
 
 /**
  * A use whose program runs on a computer that runs work: the facts that
@@ -146,6 +152,15 @@ export type ElsewhereUse = {
     authorized: () => boolean,
     launched?: () => void,
   ) => Promise<LaunchResult>;
+  /**
+   * Optional pre-consumption gate for demand-bearing placed runs: waits until
+   * the executing computer's LoadLine admits the run and calls `take`, or
+   * settles before consumption if cancelled, invalidated or unavailable.
+   */
+  waitForRemoteTake?: (
+    request: string,
+    signal: AbortSignal,
+  ) => Promise<"ready" | "cancelled" | "invalidated" | "unavailable">;
 };
 
 /**
@@ -186,13 +201,27 @@ export type PreparedUse = {
   /** Revalidates every bound fact, including custody availability, immediately before consumption. */
   current: () => Promise<boolean>;
   /**
+   * Optional post-approval, pre-consumption admission step (e.g. LoadLine
+   * admission or waiting for a placed computer's LoadLine before `take`).
+   * Never opens the vault or writes `consumed`.
+   */
+  admit?: (
+    signal: AbortSignal,
+  ) => Promise<
+    | { admitted: true; handle?: unknown; release?: (why: string) => void }
+    | { admitted: false; state: "cancelled" | "invalidated" | "unavailable" }
+  >;
+  /**
    * Journal and consume once before launching; never returns values, logs or arbitrary results.
    * A fact that changed after consumption, or a journal that could not be written, stops the
    * launch and says so; `unknown` or a thrown error means the effect may have happened.
    * `launched` is called once the last authorization check passed and the effect began,
    * after which a change to the saved decisions no longer stops it.
    */
-  execute: (launched?: () => void) => Promise<
+  execute: (
+    launched?: () => void,
+    admitted?: unknown,
+  ) => Promise<
     | { exitCode: number; filesRemoved?: number; failure?: UseFailure }
     | { completed: true }
     | {
@@ -279,6 +308,10 @@ type Kept = {
   expires: number | null;
   disposing?: boolean;
   notified?: UseReceipt;
+  /** Active only while executing has not yet crossed into `prepared.execute`. */
+  cancelBeforeLaunch?: AbortController;
+  /** In-flight `startNow` promise so pre-launch `cancel` awaits clean settlement. */
+  running?: Promise<void>;
 };
 
 /**
@@ -406,8 +439,9 @@ export class SecretRequests {
    */
   async injectElsewhere(intent: string, use: ElsewhereUse, asker?: UseAsker): Promise<UseReceipt> {
     const copied: ElsewhereUse = {
-      ...structuredClone({ ...use, hand: undefined }),
+      ...structuredClone({ ...use, hand: undefined, waitForRemoteTake: undefined }),
       hand: use.hand,
+      ...(use.waitForRemoteTake ? { waitForRemoteTake: use.waitForRemoteTake } : {}),
     };
     if (
       !validInjection({
@@ -416,6 +450,7 @@ export class SecretRequests {
         env: copied.facts.env,
         argv: copied.facts.argv,
         cwd: copied.facts.cwd,
+        ...(copied.facts.demand ? { demand: copied.facts.demand } : {}),
       })
     )
       throw new Error("Invalid injection request.");
@@ -553,6 +588,19 @@ export class SecretRequests {
     return this.requests.get(request)?.prepared?.allowedBy;
   }
 
+  /** Whether this use has a post-approval admission step before launch. */
+  admits(request: string): boolean {
+    return this.requests.get(request)?.prepared?.admit !== undefined;
+  }
+
+  /** Whether this use can still be cancelled before launch (waiting, or queued pre-launch). */
+  canCancel(request: string): boolean {
+    const kept = this.requests.get(request);
+    if (!kept) return false;
+    const state = this.view(kept).state;
+    return state === "waiting" || (state === "executing" && kept.cancelBeforeLaunch !== undefined);
+  }
+
   /** A terminal observation only after disposal/journaling, for callers attaching after submission. */
   settled(request: string): EndedUseReceipt | undefined {
     const receipt = this.requests.get(request)?.notified;
@@ -587,6 +635,9 @@ export class SecretRequests {
       kept.receipt.state = "cancelled";
       await this.dispose(kept);
       this.notify(kept);
+    } else if (kept.receipt.state === "executing" && kept.cancelBeforeLaunch) {
+      kept.cancelBeforeLaunch.abort();
+      await kept.running;
     }
     // Already sent is not reported as cancelled; it may have external effects.
     return this.view(kept);
@@ -688,20 +739,51 @@ export class SecretRequests {
   }
 
   private start(kept: Kept, launched?: () => void): Promise<void> {
-    return this.paused ? Promise.resolve() : this.track(this.startNow(kept, launched));
+    if (this.paused) return Promise.resolve();
+    const running = this.track(this.startNow(kept, launched));
+    kept.running = running;
+    return running;
   }
 
   private async startNow(kept: Kept, launched?: () => void): Promise<void> {
     // Reserve synchronously before the first await: racing approvals cannot launch twice.
     if (this.view(kept).state !== "waiting" || !kept.prepared) return;
     kept.receipt.state = "executing";
+    const cancelBeforeLaunch = new AbortController();
+    kept.cancelBeforeLaunch = cancelBeforeLaunch;
     this.notify(kept);
+    let admitted: { handle?: unknown; release?: (why: string) => void } | undefined;
     try {
       await this.beforeUse();
+      if (cancelBeforeLaunch.signal.aborted) {
+        kept.receipt.state = "cancelled";
+        return;
+      }
+      if (kept.prepared.admit) {
+        const outcome = await kept.prepared.admit(cancelBeforeLaunch.signal);
+        if (!outcome.admitted) {
+          kept.receipt.state = outcome.state;
+          return;
+        }
+        admitted = outcome;
+      }
+      if (cancelBeforeLaunch.signal.aborted) {
+        admitted?.release?.("cancelled");
+        kept.receipt.state = "cancelled";
+        return;
+      }
       const current = await kept.prepared.current();
+      if (cancelBeforeLaunch.signal.aborted) {
+        admitted?.release?.("cancelled");
+        kept.receipt.state = "cancelled";
+        return;
+      }
       if ((kept.expires !== null && this.now() >= kept.expires) || !current) {
+        admitted?.release?.("changed");
         kept.receipt.state = "invalidated";
       } else {
+        // Past the launch boundary: cancel() can no longer cancel this use.
+        kept.cancelBeforeLaunch = undefined;
         let begun = false;
         const result = await kept.prepared.execute(() => {
           launched?.();
@@ -712,7 +794,7 @@ export class SecretRequests {
           } catch {
             /* Observers cannot alter the effect's outcome. */
           }
-        });
+        }, admitted?.handle);
         const removed = {
           ...("filesRemoved" in result && result.filesRemoved !== undefined
             ? { filesRemoved: result.filesRemoved }
@@ -732,8 +814,11 @@ export class SecretRequests {
           };
       }
     } catch {
+      if (kept.cancelBeforeLaunch) admitted?.release?.("failed");
       kept.receipt.state = "unknown";
     } finally {
+      kept.cancelBeforeLaunch = undefined;
+      kept.running = undefined;
       await this.dispose(kept);
       this.notify(kept);
     }
@@ -786,6 +871,7 @@ export function inputDigest(input: Injection): string {
         argv: input.argv,
         env: Object.entries(input.env).sort(([a], [b]) => a.localeCompare(b)),
         cwd: input.cwd ?? null,
+        ...(input.demand ? { demand: input.demand } : {}),
       }),
     )
     .digest("hex");
@@ -803,6 +889,7 @@ export function elsewhereInjection(use: ElsewhereUse): Injection | undefined {
     env: { ...use.facts.env },
     argv: [...use.facts.argv],
     cwd: use.facts.cwd,
+    ...(use.facts.demand ? { demand: { ...use.facts.demand } } : {}),
   };
   if (!validInjection(input)) return undefined;
   if (Object.keys(input.env).some((name) => keepsHostVariable(name))) return undefined;
@@ -814,7 +901,10 @@ export function elsewhereInjection(use: ElsewhereUse): Injection | undefined {
 export function validInjection(input: Injection): boolean {
   return (
     typeof input?.id === "string" &&
-    Object.keys(input).every((key) => ["id", "reason", "env", "argv", "cwd"].includes(key)) &&
+    Object.keys(input).every((key) =>
+      ["id", "reason", "env", "argv", "cwd", "demand"].includes(key),
+    ) &&
+    (input.demand === undefined || loadDemandSchema.strict().safeParse(input.demand).success) &&
     (input.cwd === undefined ||
       (typeof input.cwd === "string" &&
         /^(?:\/|[A-Za-z]:[\\/])/.test(input.cwd) &&

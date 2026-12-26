@@ -29,6 +29,8 @@ const SECRET_RUN_FILES = contractChange("secret-run-files");
 const SECRET_FIRST_RUN_IN_PLACE = contractChange("secret-first-run-in-place");
 /** A home that reads a failed Secrets run's typed reason (`secret-use-failure.md`). */
 const SECRET_USE_FAILURE = contractChange("secret-use-failure");
+/** A home that negotiates post-approval LoadLine admission (`secret-load-admission.md`). */
+const SECRET_LOAD_ADMISSION = contractChange("secret-load-admission");
 
 /** What the uses lean on of `SessionHost`, which holds the tasks. */
 type SecretsHost = {
@@ -44,7 +46,7 @@ export class SessionHostSecrets {
   constructor(
     private readonly options: Pick<
       SessionHostOptions,
-      "tasks" | "commandFolders" | "homeChanges" | "commands"
+      "tasks" | "commandFolders" | "homeChanges" | "commands" | "load"
     >,
     private readonly host: SecretsHost,
   ) {}
@@ -58,6 +60,10 @@ export class SessionHostSecrets {
     const uses =
       this.secretUses.get(held.task) ??
       new SecretUsesThere({
+        taskId: held.task,
+        ...(this.options.load ? { load: this.options.load } : {}),
+        takesLoadAdmission: () =>
+          listsChange(this.options.homeChanges?.() ?? null, SECRET_LOAD_ADMISSION),
         runsDir,
         environment: () => hostEnv(),
         ...(this.options.commandFolders ? { commandFolders: this.options.commandFolders } : {}),
@@ -73,12 +79,17 @@ export class SessionHostSecrets {
         log: (line) => this.host.log(line),
         home: {
           list: () => catalog.list(),
-          use: async (input) =>
+          use: async (input, signal) =>
             placedSecretUseAnswerSchema.parse(
-              await this.host.home.call(held, "inf:work:secret-use", {
-                callId: randomUUID(),
-                input,
-              }),
+              await this.host.home.call(
+                held,
+                "inf:work:secret-use",
+                {
+                  callId: randomUUID(),
+                  input,
+                },
+                signal,
+              ),
             ),
           take: async (request) =>
             placedSecretTakeAnswerSchema.parse(
@@ -133,6 +144,7 @@ export class SessionHostSecrets {
    * closed finds that use already ended as unknown.
    */
   forget(task: string): void {
+    this.secretUses.get(task)?.close();
     this.secretUses.delete(task);
   }
 }

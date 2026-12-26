@@ -37,8 +37,9 @@ import {
 import { scratchDir } from "../../../tests/helpers/scratchDirs";
 import { seedDelivery } from "../../../tests/helpers/taskDelivery";
 import { attachmentPath, keepImages } from "../attachments";
-import { CONTRACT_CHANGES } from "../connection/contractChanges";
+import { CONTRACT_CHANGES, contractChange } from "../connection/contractChanges";
 import { createCrewmateTranscriptResolver } from "../observe/transcriptSource";
+import { usesForComputer } from "../orchestrator/crewToolHooks";
 import { initOverflowDir, type MessageFile, withPastedFiles } from "../overflow";
 import {
   crewmateCardPicturesDir,
@@ -1638,6 +1639,31 @@ describe("a task that runs on a computer that runs work", () => {
           ...(older ? {} : { reason: "confirmation" }),
         },
       });
+    });
+
+  for (const older of [false, true])
+    it(`marks computer.loadAdmission only when the work computer ${older ? "omits" : "lists"} secret-load-admission`, async () => {
+      const seen: Array<{ id: string; label: string; inPlace?: true; loadAdmission?: true }> = [];
+      const loadAdmission = contractChange("secret-load-admission");
+      const wrapped = usesForComputer(
+        {
+          use: async (computer, _input) => {
+            seen.push(computer);
+            return { receipt: null };
+          },
+          take: async () => ({ state: "unavailable" as const }),
+        },
+        "work-mac-1",
+        {
+          listsChange: (_machine, change) => (older ? change !== loadAdmission : true),
+        },
+      );
+      await wrapped.use(
+        { id: "work-mac-1", label: "Build Mac" },
+        { op: "status", request: "use-1" },
+      );
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.loadAdmission).toBe(older ? undefined : true);
     });
 
   // Intent: INF-4718's plan, piece 4: "bring runs there and values cross once

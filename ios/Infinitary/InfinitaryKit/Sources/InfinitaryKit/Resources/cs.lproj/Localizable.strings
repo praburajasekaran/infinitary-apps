@@ -5675,6 +5675,7 @@
 "secretsApprovalReason" = "Důvod";
 "secretsApprovalReasonCrewmate" = "Důvod člena posádky";
 "secretsApprovalRequest" = "Požadavek";
+"secretsApprovalResources" = "Zdroje";
 "secretsApprovalRuns" = "Spouští";
 "secretsApprovalSecret" = "Tajný údaj";
 "secretsApprovalSecrets" = "Tajné údaje";

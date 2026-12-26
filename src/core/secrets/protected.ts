@@ -2,6 +2,7 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { canReplaceSeal } from "@shared/secretSeal";
 import type { PairedCopyAnswer, PairedCopyInput } from "@shared/secrets";
+import type { HostAdmission, LoadLine } from "../placed/loadLine";
 import { secretAllowsWhere } from "./approvalCard";
 import {
   type FreshAuthentication,
@@ -19,7 +20,7 @@ import {
 } from "./authority";
 import type { SourceOutput } from "./bringOutput";
 import { BrokeredUses, type BrokerUseDescription } from "./brokeredUses";
-import type { BrokeredUse, SecretBroker } from "./brokers";
+import type { SecretBroker } from "./brokers";
 import type { MoveSeal, StandbyFiles } from "./carriedApprovers";
 import { type CustodyRefusal, canonical, RootKeys, type SecretCustody, sha256 } from "./custody";
 import { type HistoryItem, type JournalEntry, UseJournal } from "./journal";
@@ -122,6 +123,8 @@ export type ProtectedSecretsOptions = {
    * controller's first Add sets it; an ordinary start never creates custody.
    */
   initialize?: boolean;
+  /** Host LoadLine for optional post-approval admission of demand-bearing runs. */
+  load?: Pick<LoadLine, "checkDemand" | "reserveHost">;
 };
 
 /** What a trusted approval screen shows: checked facts, and the requester's words beside them. */
@@ -205,6 +208,8 @@ export class ProtectedSecrets implements SecretsBackend {
    * in place, and a computer that runs work hears so with its values.
    */
   private readonly firstInPlace = new Set<string>();
+  /** Refreshes a queued use's saved-decision snapshot after its own card saved Always allowed. */
+  private readonly refreshDecided = new Map<string, () => void>();
   private readonly now: () => number;
   private readonly brokered: BrokeredUses;
   private readonly readAccess: ReadAccess;
@@ -400,6 +405,15 @@ export class ProtectedSecrets implements SecretsBackend {
     if (this.recovering || this.retired) return undefined;
     const ready = this.ready;
     if (!ready || !input.cwd || !(await this.custodyCurrent())) return undefined;
+    if (input.demand) {
+      if (capture || !this.options.load) return undefined;
+      const loadCheck = this.options.load.checkDemand(asker?.task ?? request, input.demand);
+      if (
+        !loadCheck.admit &&
+        (loadCheck.status === "exceeds-computer" || loadCheck.status === "unavailable")
+      )
+        return undefined;
+    }
     const entries = await this.crewEntries(ready, input.env);
     if (!entries) return undefined;
     const runDir = join(this.options.dir, "runs", request);
@@ -414,6 +428,7 @@ export class ProtectedSecrets implements SecretsBackend {
           env: input.env,
           ...(place ? { place } : {}),
           commands,
+          ...(input.demand ? { demand: input.demand } : {}),
         },
         dir,
         base.PATH ?? "",
@@ -517,9 +532,11 @@ export class ProtectedSecrets implements SecretsBackend {
     asker?: UseAsker,
   ): Promise<Prepared> {
     if (this.recovering || this.retired) return undefined;
+    if (use.facts.demand !== undefined && use.computer.loadAdmission !== true) return undefined;
     const ready = this.ready;
     const input = elsewhereInjection(use);
     if (!ready || !input || !(await this.custodyCurrent())) return undefined;
+    if (input.demand && !use.waitForRemoteTake) return undefined;
     const entries = await this.crewEntries(ready, input.env);
     if (!entries) return undefined;
     const facts = structuredClone(use.facts);
@@ -549,6 +566,8 @@ export class ProtectedSecrets implements SecretsBackend {
       false,
       asker,
       allowance,
+      undefined,
+      use.waitForRemoteTake,
     );
   }
 
@@ -561,6 +580,7 @@ export class ProtectedSecrets implements SecretsBackend {
    */
   async prepareBringElsewhere(use: ElsewhereUse, request: string): Promise<Prepared> {
     if (this.recovering || this.retired) return undefined;
+    if (use.facts.demand !== undefined) return undefined;
     const ready = this.ready;
     const input = elsewhereInjection(use);
     // A bring reads only what the program prints: no file argument is bound.
@@ -613,6 +633,7 @@ export class ProtectedSecrets implements SecretsBackend {
     asker?: UseAsker,
     allowance?: TaskUse,
     inPlace?: () => Promise<PreparedRecipient | RecipientRefusal | undefined>,
+    waitForRemoteTake?: ElsewhereUse["waitForRemoteTake"],
   ): Promise<Prepared> {
     const refs = entries.map((entry) => entry.ref);
     const authority = ready.authority.authority;
@@ -704,7 +725,14 @@ export class ProtectedSecrets implements SecretsBackend {
     // secret's write or a rule for another run leaves it waiting. A restore or
     // start-over retires this owner. A run under a task allowance stops if that
     // allowance ended, or no longer names one of its secrets, before it started.
-    const decided = canonical(saved);
+    let decided = canonical(saved);
+    this.refreshDecided.set(request, () => {
+      if (this.ready !== ready || this.recovering || this.retired) return;
+      const next = this.evaluate(ready, refs, recipient.operations);
+      if (next.effect === "allow" && next.allowedBy === "setting") {
+        decided = canonical(next);
+      }
+    });
     const writes = () => this.secretWrites.of(refs);
     const written = writes();
     const authorized = () =>
@@ -731,17 +759,48 @@ export class ProtectedSecrets implements SecretsBackend {
       }
       return (await running.check()) && authorized();
     };
+    const load = this.options.load;
+    const demand = input.demand;
+    const admit: PreparedUse["admit"] =
+      demand && !computer && load
+        ? async (signal) => {
+            const outcome = await load.reserveHost(asker?.task ?? request, demand, signal);
+            if (outcome.admitted) {
+              return {
+                admitted: true as const,
+                handle: outcome.admission,
+                release: (why: string) => outcome.admission.release(why, "left"),
+              };
+            }
+            if (outcome.reason === "cancelled")
+              return { admitted: false as const, state: "cancelled" as const };
+            if (outcome.reason === "moving")
+              return { admitted: false as const, state: "invalidated" as const };
+            return { admitted: false as const, state: "unavailable" as const };
+          }
+        : demand && computer && waitForRemoteTake
+          ? async (signal) => {
+              const outcome = await waitForRemoteTake(request, signal);
+              if (outcome === "ready") return { admitted: true as const };
+              return { admitted: false as const, state: outcome };
+            }
+          : undefined;
 
     return {
       digest,
       rule: evaluation.effect,
       ...(evaluation.allowedBy === "setting" ? { allowedBy: "setting" as const } : {}),
       current,
-      execute: async (began) => {
+      ...(admit ? { admit } : {}),
+      execute: async (began, admitted) => {
+        const admission = admitted as HostAdmission | undefined;
+        let attached = false;
+        let attachWork: Promise<void> | undefined;
         try {
           await ready.journal.append({ kind: "consumed", request });
         } catch {
           // Consumption could not be made durable: nothing starts.
+          admission?.release("unavailable", "left");
           await end("unavailable");
           return { state: "unavailable" };
         }
@@ -774,9 +833,22 @@ export class ProtectedSecrets implements SecretsBackend {
             await end("invalidated");
             return { state: "invalidated" };
           }
+          const launchOptions = admission
+            ? {
+                ownGroup: true as const,
+                onSpawn: (pid: number) => {
+                  attached = true;
+                  attachWork = admission.attach(pid).catch(() => {});
+                },
+                onExit: () => {
+                  void (attachWork ?? Promise.resolve()).then(() => admission.exited());
+                },
+              }
+            : undefined;
           const launched = await running
-            .launch(values, base, authorized, began)
+            .launch(values, base, authorized, began, launchOptions)
             .catch(() => "failed" as const);
+          if (attachWork) await attachWork;
           if (launched === "changed") {
             await end("invalidated");
             return { state: "invalidated" };
@@ -812,6 +884,7 @@ export class ProtectedSecrets implements SecretsBackend {
             });
           return { exitCode: launched.exitCode, ...removed };
         } finally {
+          if (admission && !attached) admission.release("not-started", "left");
           for (const value of Object.values(values)) value.fill(0);
         }
       },
@@ -819,6 +892,7 @@ export class ProtectedSecrets implements SecretsBackend {
         this.described.delete(request);
         this.forTaskRecords.delete(request);
         this.firstInPlace.delete(request);
+        this.refreshDecided.delete(request);
         ready.remote.forget(request);
         try {
           if (running !== recipient) await running.dispose();
@@ -856,6 +930,16 @@ export class ProtectedSecrets implements SecretsBackend {
    */
   startsInPlace(request: string): boolean {
     return this.firstInPlace.has(request);
+  }
+
+  /**
+   * Refreshes a queued use's saved-decision snapshot after its own approval
+   * card saved Always allowed, so post-admission revalidation accepts that
+   * setting while still failing closed if it is later turned off or a Never
+   * rule is added.
+   */
+  noteSavedAllow(request: string): void {
+    this.refreshDecided.get(request)?.();
   }
 
   prepareBrokered(...use: Parameters<BrokeredUses["prepareBrokered"]>) {
@@ -1528,6 +1612,7 @@ export class ProtectedSecrets implements SecretsBackend {
           this.ready?.keys.destroy();
           this.described.clear();
           this.forTaskRecords.clear();
+          this.refreshDecided.clear();
           this.brokered.clear();
         },
       });

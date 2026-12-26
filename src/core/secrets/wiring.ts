@@ -5,6 +5,7 @@ import type { SecretsInstall } from "@shared/secrets";
 import type { CoreEventSink } from "../events";
 import type { HostCapabilities } from "../host";
 import { hostEnv } from "../hostEnv";
+import type { LoadLine } from "../placed/loadLine";
 import { hostPlatform } from "../platform";
 import { TaskService } from "../tasks/taskService";
 import { readLinuxInstallation } from "../update/linuxInstall";
@@ -120,6 +121,8 @@ export function startSecrets(options: {
   placedCopyFolder?: (computer: string, task: string) => string | undefined;
   /** Infinitary's own command folders here (`appCommandFolders`), which a crew use may never run. */
   commandFolders?: readonly string[];
+  /** Host LoadLine for optional post-approval admission of demand-bearing runs. */
+  load?: Pick<LoadLine, "checkDemand" | "reserveHost">;
   beforeUse: () => Promise<void>;
   /**
    * The home's own policy turns Always allowed off (`disableSecretsWithoutAsking`):
@@ -169,6 +172,7 @@ export function startSecrets(options: {
               ...(options.commandFolders
                 ? { commandFolders: () => options.commandFolders ?? [] }
                 : {}),
+              ...(options.load ? { load: options.load } : {}),
               initialize,
               standing: () => options.alwaysOff?.() !== true,
             }),

@@ -70,16 +70,30 @@ The channel organizes replies, not security principals.
 
 Discovery is global: it returns the metadata of every secret the captain added and made visible, never a value, and listing grants no use; system credentials are not general-purpose agent secrets.
 A task on another computer discovers the same catalog through the home's metadata-only work request; where that computer's app takes them, its command also asks the home for uses and asks it to keep a secret, both decided and raised on the home, and an ask never carries a value ([`../docs/secrets.md`](../docs/secrets.md), "On a computer that runs work" and "Asking to keep a secret").
-An injection request contains references, recipient variable names, a reason, an intent ID and an explicit argument vector, never secret values.
-The backend must resolve and snapshot the exact code, interpreter, dependencies, configuration and inputs before evaluating policy.
+An injection request contains references,
+recipient variable names,
+a reason,
+an intent ID,
+an explicit argument vector and optional paired processor and memory demand (`--processors`,
+`--memory-mib`),
+never secret values.
+The backend must resolve and snapshot the exact code, interpreter, dependencies, configuration, inputs and any declared demand before evaluating policy.
 Its operation digest includes those facts, exact sealed-record revisions, policy revision, destination, delivery and permitted result.
 Unsupported protection refuses before policy evaluation; there is no plaintext or unprotected fallback.
 Identical intent submissions coalesce; changed input under the same intent refuses.
 Ask returns a waiting receipt promptly, releasing the command process.
 Fresh trusted authentication approves the exact request digest and expiry, not the agent's explanation or its task label.
+When a request declares resource demand,
+`check` reports non-reserving admission status from the executing computer's `LoadLine`,
+approval reserves no `LoadLine` capacity while waiting,
+and post-approval queuing in `LoadLine` opens no vault,
+hands off no value and writes no `consumed` journal entry until `LoadLine` admits the run and post-admission revalidation passes;
+the recipient keeps its unchanged stripped environment and runs in its own POSIX process group or Windows job accounted for in `LoadLine` until exit ([`../docs/secrets.md`](../docs/secrets.md),
+"Heavy-run admission").
 A synchronous execution reservation prevents racing approvals from launching twice; the backend journals and consumes authority before the effect.
 Status never launches or repeats an operation.
-Cancellation withdraws unused authority and does not claim to stop an already-sent effect.
+Cancellation withdraws unused authority while waiting for approval or queued in `LoadLine` before launch without exposing values or writing `consumed`,
+and never claims to stop or undo an already-started effect.
 Receipts distinguish waiting, executing, completed, denied, cancelled, expired, invalidated, unavailable and unknown, with actual exit status on completion.
 Backend errors and raw output never become receipt text.
 The journal makes each use durable: after a restart a consumed use with no recorded end is unknown, a waiting one is invalidated, and the same intent answers its earlier receipt.

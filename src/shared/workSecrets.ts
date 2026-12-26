@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadDemandSchema } from "./load";
 import { secretStateSchema } from "./secrets";
 import { secretUseFailureSchema } from "./secretUseFailure";
 
@@ -49,6 +50,11 @@ export const secretRecipientFactsSchema = z.strictObject({
   cwd: z.string().min(1),
   env: z.record(z.string(), z.string()),
   delivery: z.literal("environment"),
+  /**
+   * Processors and memory declared for the computer's heavy-run line, sent only
+   * between peers listing `secret-load-admission`.
+   */
+  demand: loadDemandSchema.strict().optional(),
 });
 
 /**
@@ -94,6 +100,10 @@ export const placedSecretUseInputSchema = z.discriminatedUnion("op", [
     checkedAgain: checkedAgainSchema,
   }),
   z.strictObject({ op: z.literal("status"), request: z.string().min(1) }),
+  /** Waits for approval before queuing in the computer's heavy-run line (`secret-load-admission`). */
+  z.strictObject({ op: z.literal("await-approval"), request: z.string().min(1) }),
+  /** Watches for home-side cancellation or invalidation while queued in the heavy-run line (`secret-load-admission`). */
+  z.strictObject({ op: z.literal("await-end"), request: z.string().min(1) }),
   z.strictObject({ op: z.literal("cancel"), request: z.string().min(1) }),
   z.strictObject({
     op: z.literal("ended"),
@@ -112,7 +122,10 @@ export const placedSecretUseInputSchema = z.discriminatedUnion("op", [
         failure: secretUseFailureSchema.optional(),
       }),
       z.strictObject({ notStarted: z.enum(["ENOENT", "EACCES", "ENOEXEC", "other"]) }),
-      z.strictObject({ outcome: z.enum(["changed", "undeliverable", "failed", "lost"]) }),
+      // `cancelled` only to a home listing `secret-load-admission`.
+      z.strictObject({
+        outcome: z.enum(["changed", "undeliverable", "failed", "lost", "cancelled"]),
+      }),
     ]),
   }),
 ]);
@@ -156,6 +169,8 @@ export const placedSecretUseAnswerSchema = z.union([
     allowedBy: z.literal("setting").optional(),
   }),
   z.strictObject({ ok: z.literal(true) }),
+  /** Answered to `await-approval` once approved and waiting on pre-launch admission (`secret-load-admission`). */
+  z.strictObject({ approved: z.literal(true) }),
 ]);
 export type PlacedSecretUseAnswer = z.infer<typeof placedSecretUseAnswerSchema>;
 /**

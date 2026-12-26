@@ -1,0 +1,5 @@
+`secretRecipientFactsSchema` adds the optional `demand` (`loadDemandSchema.strict()`), the processors and memory a computer that runs work declares for an `inf:work:secret-use` `check` or `inject`.
+`inf:work:secret-use` adds `await-approval`, which waits while a use is waiting for approval and answers `{ approved: true }` once it enters pre-launch admission or `{ receipt }` once it reaches a terminal state, and `await-end`, which waits while a use is waiting on pre-launch admission on the home and answers `{ receipt }` if it ends before its values are taken.
+`inf:work:secret-use`'s `ended` result adds `outcome: "cancelled"` for a pre-launch cancellation or refusal before values are taken.
+A computer that runs work sends `demand`, `await-approval`, `await-end` and `outcome: "cancelled"` only to a home that lists this change, and refuses a demand-bearing `check` or `inject` against an older home.
+A home refuses a demand-bearing `check` or `inject` from a computer that does not list this change, while requests without `demand` continue to work across older peers unchanged.
