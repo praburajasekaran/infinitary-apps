@@ -418,7 +418,7 @@ export class CheckChangeTool {
               conflictRepair.newBase,
             )
           : [];
-      const lineage: LineageFacts =
+      const facts: LineageFacts =
         !approvedHead || !dir
           ? { known: false, why: "no approved head or project folder" }
           : await (this.options.lineageFacts ?? lineageFacts)(dir, {
@@ -443,7 +443,6 @@ export class CheckChangeTool {
             careful?.target,
           )
         : undefined;
-      const facts: LineageFacts = { ...lineage, ...(baseRefusal ? { baseRefusal } : {}) };
       const atTarget = Boolean(
         careful &&
           repo &&
@@ -507,7 +506,7 @@ export class CheckChangeTool {
         this.options.tasks,
         record.id,
         conflictRepair,
-        facts,
+        { ...facts, ...(baseRefusal ? { baseRefusal } : {}) },
         this.context.now(),
         target ? this.options.repos.get(target.repoId)?.batch : undefined,
         atTarget && sameCareful,
