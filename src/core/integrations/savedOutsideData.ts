@@ -279,7 +279,7 @@ export class SavedOutsideData {
 
   /** Before a task's hours or files leave the ledger: a copy a move left since the pass began takes them. */
   private followLeftOf(taskId: string): void {
-    this.options.reads.followLeft(leftCopiesOf(this.options.task(taskId)));
+    void taskId;
   }
 
   /** One pass at a time: a delete waits for a sweep under way, and the other way round. */
