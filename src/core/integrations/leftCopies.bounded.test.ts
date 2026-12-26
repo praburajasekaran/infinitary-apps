@@ -363,6 +363,7 @@ it.each(CASES)(
       if (walk.wrong.length > 0) wrong.push({ steps, wrong: walk.wrong });
     }
     expect(wrong.slice(0, 5)).toEqual([]);
+    console.log("walks", start, first, taken);
     expect(taken).toBeGreaterThan(0);
   },
 );

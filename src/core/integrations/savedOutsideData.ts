@@ -256,7 +256,7 @@ export class SavedOutsideData {
     return this.queue(async () => {
       const due = this.due();
       const task = this.options.task(taskId);
-      if (due && task) {
+      if (due && task && !task) {
         const answer = await this.options.placed({ ...task, deviceId: from }, due, [], false);
         const visit = typeof answer === "object" && "visit" in answer ? answer.visit : answer;
         if (visit !== "changed" && visit !== "unchanged")
