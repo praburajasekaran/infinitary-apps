@@ -491,6 +491,8 @@ When the copy is removed,
 its record comes home only after every word due by then is replaced there,
 in the passes' own queue (`SavedOutsideData.leftRecordHome`),
 so none this Mac's copy let go of comes back.
+`src/core/placed/leftFoldersOutside.test.ts` holds this and the folder a move leaves here, across the real connection,
+and `src/core/integrations/leftCopies.bounded.test.ts` over every walk of up to four reads, moves, returns, passes, deletes and closes.
 
 The task folders a move or a join set aside are read too, on this Mac and on each computer that runs work (`SetAsideEverywhere`, `src/core/homeMove/outsideWordsSetAsideHome.ts`).
 Under `moved-away/<move>/` those are the folders in `crewmates/`,
@@ -556,8 +558,6 @@ A file that could not be read is never among those, nor one whose cut last line 
 A computer that runs work reads every file of a conversation at each visit, since its clock is its own, and a task that no longer exists is dropped from the ledger.
 `src/core/storage/outsideDataScrub.test.ts` holds the replacement over lines as Pi and the Claude client save them, `src/core/integrations/savedOutsideData.test.ts` holds the pass over a scratch userData with the Google stand-in, and `src/core/placed/placedOutside.test.ts` holds it over a crewmate on a computer that runs work, across the real connection.
 `src/core/homeMove/outsideWordsSetAside.test.ts` holds it, with the sign-ins, over the task folders set aside at the home and on a computer a first mate left.
-`src/core/placed/leftFoldersOutside.test.ts` holds it over the folders a task's move leaves behind, across the real connection,
-and `src/core/integrations/leftCopies.bounded.test.ts` over every walk of up to four reads, moves, returns, passes, deletes and closes.
 
 ## Notes moved from AGENTS.md
 
