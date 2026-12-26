@@ -415,7 +415,7 @@ export class SavedOutsideData {
   ): Promise<{ there?: Visit; filesStay: boolean }> {
     const files = this.options.reads.dueFiles(reader, cutoff, this.cutoffs());
     // A copy left on another computer is read by its own key, and the task's own visit reads here.
-    const here = reader === record.id && files.length > 0 ? files : [];
+    const here = reader === record.id && !record.deviceId && files.length > 0 ? files : [];
     const aside =
       here.length > 0 ? ((await this.options.setAside?.deleteFiles(reader, here)) ?? []) : [];
     const dir = join(crewmateTempDir(this.options.paths, record.id), HANDOVER_IN_DIR_NAME);
