@@ -149,7 +149,7 @@ export class OutsideReads {
     const fresh = copies.filter(({ key }) => !this.state.left.includes(key));
     if (fresh.length === 0) return;
     for (const { key, taskId } of fresh) {
-      this.state.hours[key] = [...new Set([0, ...(this.state.hours[taskId] ?? [])])];
+      this.state.hours[key] = [...new Set([...(this.state.hours[taskId] ?? [])])];
       const files = this.state.files[taskId];
       if (files) this.state.files[key] = [...files];
     }
